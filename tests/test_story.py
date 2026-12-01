@@ -1,0 +1,165 @@
+"""Tests for the Data Story tab: event math, the editable files, and the page.
+
+stories.py and data/story_events.csv are edited by hand, so some of these only
+exist to fail a pull request early when an edit can't be read.
+"""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+import storyboard
+from build_launch_data import GAMES
+from stories import EVENT_TYPES, EVENTS, RANKING, SOON, STORIES
+
+ROOT = Path(__file__).resolve().parent.parent
+APP_FILE = str(ROOT / "app.py")
+EVENTS_CSV = ROOT / "data" / "story_events.csv"
+
+
+# ---------------------------- event math and text ----------------------------
+
+def players(values):
+    return pd.Series(values, index=range(len(values)), dtype=float)
+
+
+def test_event_effect_compares_week_before_with_week_from_the_event():
+    series = players([100] * 10 + [150] * 10)
+    before, after, change = storyboard.event_effect(series, 10)
+    assert (before, after, round(change)) == (100, 150, 50)
+
+
+def test_event_effect_needs_data_on_both_sides():
+    assert storyboard.event_effect(players([100] * 20), 2) is None        # too close to launch
+    assert storyboard.event_effect(players([100] * 20), 18) is None       # too close to the end
+    gaps = players([100] * 5 + [np.nan] * 7 + [100] * 8)
+    assert storyboard.event_effect(gaps, 12) is None                      # a week with no data
+
+
+def test_prepare_events_keeps_only_events_inside_the_window():
+    days = pd.date_range("2022-01-01", periods=30)
+    data = pd.DataFrame({"appid": 1, "day": range(30), "date": days, "players": 100.0})
+    raw = pd.DataFrame({
+        "appid": [1, 1, 1, 2], "date": ["2022-01-15", "2021-12-01", "2022-03-01", "2022-01-15"],
+        "type": "Update", "title": ["in", "before", "after", "other game"],
+        "source": "https://example.com", "notes": "", "Looks Good?": ["Yes", "", "", ""],
+    })
+    out = storyboard.prepare_events(raw, data, {"yes"})
+    assert out["title"].tolist() == ["in"]
+    assert out["day"].tolist() == [14]
+    assert out["reviewed"].tolist() == [True]
+    assert out["change_pct"].iloc[0] == 0
+
+
+def test_prepare_events_with_no_file_is_empty_not_an_error():
+    data = pd.DataFrame({"appid": [1], "day": [0], "date": [pd.Timestamp("2022-01-01")],
+                         "players": [1.0]})
+    assert storyboard.prepare_events(pd.DataFrame(), data, set()).empty
+
+
+def test_join_names_and_event_notes():
+    assert storyboard.join_names(["A"]) == "A"
+    assert storyboard.join_names(["A", "B"]) == "A and B"
+    assert storyboard.join_names(["A", "B", "C"]) == "A, B, and C"
+    assert storyboard.event_note("DRAFT: PlayStation only") == " *PlayStation only*"
+    assert storyboard.event_note("DRAFT") == ""
+    assert storyboard.event_note(np.nan) == ""
+
+
+# ------------------------------ hand-edited files ------------------------------
+
+def test_stories_use_known_games():
+    unknown = {a for s in STORIES for a in s.games} - set(GAMES)
+    assert not unknown, f"stories.py lists AppIDs missing from GAMES in build_launch_data.py: {unknown}"
+    assert len({s.id for s in STORIES}) == len(STORIES)
+    assert all(s.kind in (RANKING, EVENTS, SOON) for s in STORIES)
+
+
+@pytest.fixture(scope="module")
+def events():
+    return pd.read_csv(EVENTS_CSV)
+
+
+def test_event_rows_are_readable(events):
+    parsed = pd.to_datetime(events["date"], format="%Y-%m-%d", errors="coerce")
+    assert not parsed.isna().any(), f"date must look like 2022-02-24:\n{events[parsed.isna()]}"
+    bad_type = events.loc[~events["type"].isin(EVENT_TYPES), ["title", "type"]]
+    assert bad_type.empty, f"type must be one of {EVENT_TYPES}:\n{bad_type}"
+    assert events["title"].notna().all() and events["title"].str.strip().ne("").all()
+    assert events["source"].astype(str).str.startswith("http").all(), "every event needs a source URL"
+    assert set(events["appid"]) <= set(GAMES), "event for a game that isn't in build_launch_data.GAMES"
+    assert not events.duplicated(["appid", "date", "title"]).any()
+
+
+# --------------------------------- the page ---------------------------------
+
+def story_tab() -> AppTest:
+    at = AppTest.from_file(APP_FILE, default_timeout=120)
+    at.session_state["view"] = "Data Story"
+    return at.run()
+
+
+def assert_healthy(at: AppTest) -> None:
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
+
+
+def test_dashboard_is_still_the_first_tab():
+    at = AppTest.from_file(APP_FILE, default_timeout=120).run()
+    assert_healthy(at)
+    assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
+    assert at.multiselect(key="games")          # the dashboard's game picker is on screen
+    assert len(at.button_group) == 2            # its units and axis controls, no story picker
+
+
+def test_story_tab_shows_a_story_and_hides_the_dashboard():
+    at = story_tab()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == STORIES[0].id
+    assert len(at.multiselect) == 0                          # no dashboard picker on this tab
+    assert "What you're looking at:" in " ".join(m.value for m in at.markdown)
+    assert at.session_state["page_singleplayer"] == 0
+
+
+def test_every_story_and_page_renders():
+    at = story_tab()
+    for story in STORIES:
+        at.button_group(key="story").set_value(story.id).run()
+        assert_healthy(at)
+        for _ in range(10):                      # more pages than any story has
+            nxt = [b for b in at.button if b.key == f"next_{story.id}"]
+            if not nxt or nxt[0].disabled:
+                break
+            nxt[0].click().run()
+            assert_healthy(at)
+
+
+def test_pager_buttons_stay_within_the_pages():
+    at = story_tab()
+    prev = next(b for b in at.button if b.key == "prev_singleplayer")
+    assert prev.disabled                                    # first page
+    next(b for b in at.button if b.key == "next_singleplayer").click().run()
+    assert at.session_state["page_singleplayer"] == 1
+    next(b for b in at.button if b.key == "prev_singleplayer").click().run()
+    assert at.session_state["page_singleplayer"] == 0
+
+
+def test_stories_say_which_games_are_still_missing():
+    at = story_tab()
+    in_data = set(pd.read_parquet(ROOT / "processed" / "launch_daily.parquet", columns=["appid"])["appid"])
+    for story in (s for s in STORIES if s.kind == RANKING):
+        at.button_group(key="story").set_value(story.id).run()
+        missing = [n for a, n in story.games.items() if a not in in_data]
+        warnings = " ".join(w.value for w in at.warning)
+        assert all(n in warnings for n in missing)
+        assert bool(missing) == bool(at.warning)
+
+
+def test_placeholder_story_has_no_pages():
+    at = story_tab()
+    at.button_group(key="story").set_value("tga").run()
+    assert_healthy(at)
+    assert at.info
+    assert not [b for b in at.button if b.key.startswith("next_")]

@@ -16,6 +16,10 @@ An interactive look at the first 180 days after release for well-known Steam gam
 - **Comparisons.** Pick several games and view them on one chart (as % of each game's own peak, so big and small games share a scale) or side by side. A strip under the chart lines up each game's stages.
 - **Controls.** Zoom from 14 to 180 days, switch between % of peak and player counts, and between days since release and calendar dates.
 - **Picking games and filters.** Search for games above the chart. The filters in the left panel (launch price, release year, genre, game type, publisher) narrow that list, and when you pick games they move to frame them, so the list shows similar games: picking Elden Ring suggests the other single-player RPGs from 2020–2024. A red dot marks any filter that's in use; *Clear filters* shows every game again.
+- **Data Story tab.** A second tab next to the dashboard with four stories you can pick from. Each story is a series of pages: use the **‹ ›** arrows to move through them. Every page has one chart and a writeup underneath that walks through it and points out the highlights (the writeups are generated from the numbers, so they stay right when the games change).
+  1. **Singleplayer Top 5** and 2. **Multiplayer Top 5**: launch size, falloff, where each game settles, and each game on its own.
+  3. **Peaks + Falloffs**: updates, DLC and mod releases marked on a game's curve, with average players in the 7 days before and after each one.
+  4. **TGA player-support winners**: a placeholder until the team decides what it covers.
 
 Games currently included: see `GAMES` in `build_launch_data.py` (19 games at the moment, from Skyrim in 2011 to Oblivion Remastered in 2025).
 
@@ -37,6 +41,13 @@ pip install -r requirements.txt pytest
 streamlit run app.py      # opens http://localhost:8501
 pytest                    # runs the tests (a few seconds)
 ```
+
+## Editing the Data Story
+
+- **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). Order there is the order on the charts. A game that isn't in `processed/launch_daily.parquet` yet is listed as "waiting for player data" on the page, and appears by itself once you add it (see *Adding a game*).
+- **Games waiting for data:** Hogwarts Legacy, PUBG: Battlegrounds, Counter-Strike 2 and Battlefield 6 are already in `GAMES` in `build_launch_data.py`. Download their SteamDB exports (the steps below) and run `python build_launch_data.py`, then `python build_game_info.py`. Counter-Strike 2 starts on its 2023-09-27 launch, not the 2012 date on the shared Steam page.
+- **Updates, DLC and mods (story 3):** one row per event in `data/story_events.csv`: `appid`, `date` (`2022-03-17`), `type` (`Update`, `DLC`, `Mods`, `Season` or `Event`), `title`, `source` (a link), `notes`, and **Looks Good?** once someone has checked the date against the source. The seeded rows are drafts, and the page says how many are still unchecked. Events outside a game's first 180 days are ignored, and a game needs at least 4 days of data on each side of an event for the before/after comparison.
+- **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` stories compare their games, `EVENTS` stories use the events file, `SOON` is a placeholder.
 
 ## Adding a game
 
@@ -72,11 +83,14 @@ Until every game is marked **Looks Good?**, the app's filter panel shows a warni
 ## Repository layout
 
 ```
-app.py                         the Streamlit app (data prep, charts, page)
+app.py                         the Streamlit app: tabs, and the dashboard (data prep, charts, page)
+storyboard.py                  the Data Story tab: pages, charts and generated writeups
+stories.py                     the stories and which games each one covers (edit this)
 build_launch_data.py           SteamDB exports -> processed/launch_daily.parquet
 build_game_info.py             Steam store details -> data/game_info.csv
 processed/launch_daily.parquet player counts the app uses (first 180 days per game)
 data/game_info.csv             genres, publishers, launch price, single/multiplayer (team-reviewed)
+data/story_events.csv          updates, DLC and mod releases marked in story 3 (team-reviewed)
 tests/                         smoke tests (app loads) and unit tests (calculations)
 .streamlit/config.toml         theme
 ```

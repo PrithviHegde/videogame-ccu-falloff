@@ -1,7 +1,9 @@
 """DATA 511 | Steam Player Observatory
 
 How quickly do players leave a big game after launch? A guided look at the
-first 180 days after release for a few well-known Steam games.
+first 180 days after release for a few well-known Steam games. Two tabs: an
+interactive dashboard (this file) and a scrollable Data Story (storyboard.py,
+with its stories listed in stories.py).
 
 Run:
     python -m pip install -r requirements.txt
@@ -16,6 +18,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 import math
+import types
 
 import numpy as np
 import pandas as pd
@@ -23,6 +26,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
+import storyboard
 st.set_page_config(
     page_title="Steam Player Observatory | DATA 511",
     page_icon="🎮",
@@ -658,16 +662,26 @@ def stage_cards(s: dict, accent: str) -> str:
     return f'<div class="op-stages">{arrow.join(cards)}</div>'
 
 
-st.markdown(
-    '<div class="op-name">How fast do players leave after launch?</div>',
-    unsafe_allow_html=True,
-)
+tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change="rerun",
+                                   bind="query-params")
 
 data = load_data(DATA_PATH.stat().st_mtime_ns)
 names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
 colors = {appid: PALETTE[i % len(PALETTE)] for i, appid in enumerate(game_ids)}
 stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
+
+if tab_story.open:
+    # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
+    with tab_story:
+        # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
+        storyboard.render(types.SimpleNamespace(**globals()), data, names, stages)
+    st.stop()
+
+st.markdown(
+    '<div class="op-name">How fast do players leave after launch?</div>',
+    unsafe_allow_html=True,
+)
 
 info = load_info(INFO_PATH.stat().st_mtime_ns if INFO_PATH.is_file() else None)
 FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
