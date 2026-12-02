@@ -536,12 +536,6 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
             font=dict(size=14, color=color), xshift=-8 if right else 8,
         )
 
-    level = s["settled_pct"] if units == PCT else s["settled"]
-    tail_line = dict(type="line", xref=xref, yref=yref,
-                     x0=to_x(game, max(s["knee"] or 0, s["tail_start"]) - 0.5, axis),
-                     x1=to_x(game, end, axis), y0=level, y1=level,
-                     line=dict(color=SETTLED_INK, width=2, dash="dot"))
-
     if s["has_growth"]:
         band(-0.5, s["growth_day"], GROWTH_TINT)
         if labels:
@@ -554,7 +548,6 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
         fig.add_shape(type="line", xref=xref, yref=paper, x0=to_x(game, knee, axis),
                       x1=to_x(game, knee, axis), y0=0, y1=1,
                       line=dict(color=SETTLED_INK, width=1.3, dash="dash"))
-        fig.add_shape(**tail_line)
         if labels:
             # Keep the falloff label inside the visible window when it's zoomed in.
             label(min(knee, days - 1), f"<b>FALLOFF</b><br>{falloff_text(s)}",
@@ -563,7 +556,6 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
                 label(knee, f"<b>SETTLED</b> from day {knee}<br>{settled_text(s)}",
                       SETTLED_INK, right=False)
     else:
-        fig.add_shape(**tail_line)
         if labels and days - 1 >= s["tail_start"]:
             label(days - 1, f"<b>DAYS {s['tail_start']}–{s['last_day']}</b><br>{settled_text(s)}",
                   SETTLED_INK, right=True, top=False)
