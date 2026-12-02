@@ -689,26 +689,40 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
             if day is None or day not in game.index or pd.isna(game.loc[day, y_col]):
                 continue
             y = game.loc[day, y_col]
-            fig.add_shape(type="line", xref="x", yref="y", x0=day, x1=day, y0=0, y1=y,
+            fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=0, y1=1,
                           line=dict(color=colors[appid], **REFERENCE_LINE), layer="below")
             what = (f"levels off on day {day}, after losing {s['lost_pct']:.0f}% from its peak"
                     if s["has_falloff"] else f"peaks on day {day}")
             fig.add_trace(go.Scatter(
                 x=[day], y=[y], mode="markers", showlegend=False,
-                marker=dict(size=10, color=colors[appid], line=dict(color=PANEL, width=2)),
+                marker=dict(size=16, color=colors[appid], opacity=0),   # hover target only
                 hovertemplate=f"<b>{escape(names[appid])}</b><br>{escape(what)}<extra></extra>",
             ))
     return fig
 
 
+def headline_text(s: dict) -> tuple[str, str]:
+    """The one number a panel title shows, and its color."""
+    if s["has_falloff"]:
+        return f"−{s['lost_pct']:.0f}% in {s['falloff_days']} days", FALLOFF_INK
+    if s["has_growth"]:
+        return f"up {change_text(s['growth_x'])} by day {s['growth_day']}", GROWTH_INK
+    return "", INK
+
+
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
                     names: dict, units: str, axis: str, days: int) -> go.Figure:
+    """One panel per game. No fixed height: it stretches to the window like the
+    line chart (see the chart box on the page)."""
     ncols = 2
     nrows = math.ceil(len(ids) / ncols)
-    titles = [f"{escape(names[i])}<br><span style='font-size:11px;color:{MUTED}'>"
-              f"{escape(shape_summary(stages[i]))}</span>" for i in ids]
+    titles = []
+    for i in ids:
+        text, color = headline_text(stages[i])
+        titles.append(f"<b>{escape(names[i])}</b>"
+                      + (f"   <span style='color:{color}'>{escape(text)}</span>" if text else ""))
     fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=titles,
-                        vertical_spacing=min(0.16, 0.36 / nrows), horizontal_spacing=0.08)
+                        vertical_spacing=.14 if nrows > 1 else .1, horizontal_spacing=.07)
     for i, appid in enumerate(ids):
         r, c = divmod(i, ncols)
         where = dict(row=r + 1, col=c + 1)
@@ -721,8 +735,15 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
                         xref=f"x{suffix}", yref=f"y{suffix}")
         style_axes(fig, units, **where)
         fig.update_xaxes(range=x_range(data, [appid], axis, days), **where)
-    base_layout(fig, max(300, nrows * 230))
-    fig.update_layout(margin=dict(t=60))
+        if axis == SINCE_RELEASE and r == nrows - 1:
+            fig.update_xaxes(title=SINCE_RELEASE, **where)
+    base_layout(fig, None)
+    fig.update_layout(margin=dict(l=10, r=10, t=44, b=10))
+    # Titles left-aligned over each panel, at the same size as the rest of the page.
+    for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
+        suffix = "" if i == 0 else str(i + 1)
+        ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left",
+                   font=dict(size=17, color=HEADING, family=FONT))
     return fig
 
 
@@ -961,10 +982,11 @@ if len(ids) == 1:
 # window is resized).
 layout = st.session_state.get("layout", "One chart") if len(ids) > 1 else "One chart"
 strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
-if layout == "One chart":
+if True:   # every view stretches to the bottom of the window
     above = (CHART_TOP_ONE_GAME if len(ids) == 1
              else CHART_TOP_SEVERAL + (STRIP_ROW * len(ids) + 58 if strip else 0))
-    height = f"max({CHART_MIN_HEIGHT}px, calc(100vh - {above}px))"
+    least = CHART_MIN_HEIGHT if layout == "One chart" else 300 * math.ceil(len(ids) / 2)
+    height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
             # Doubled class names: more specific than Streamlit's own height rules.
             # Streamlit gives the chart a fixed "flex: 0 0 450px" slot; replace its size.
