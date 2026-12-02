@@ -17,3 +17,6 @@ backup_before_extension_*/
 
 # Team-reviewed game details (an exception to the *.csv rule above).
 !data/game_info.csv
+
+# Team-edited events (updates, DLC, mods) for the Data Story tab.
+!data/story_events.csv

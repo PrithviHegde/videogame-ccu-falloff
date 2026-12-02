@@ -52,6 +52,13 @@ GAMES = {
     227300: ("Euro Truck Simulator 2", "2012-10-12"),
     244210: ("Assetto Corsa", "2014-12-19"),
     4356430: ("NBA 2K27", "2026-09-03"),
+    # Games for the Data Story tab (see stories.py). Download their SteamDB exports to add them.
+    990080: ("Hogwarts Legacy", "2023-02-10"),
+    578080: ("PUBG: Battlegrounds", "2017-12-21"),    # 1.0 release; early access began in March 2017
+    # Counter-Strike 2 replaced CS:GO under the same AppID, so the store page still
+    # shows 2012. Day 0 is the CS2 launch instead.
+    730: ("Counter-Strike 2", "2023-09-27"),
+    2807960: ("Battlefield 6", "2025-10-10"),
 }
 
 
