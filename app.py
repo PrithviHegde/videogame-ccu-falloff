@@ -572,6 +572,7 @@ def turning_day(s: dict) -> int | None:
 
 
 REFERENCE_LINE = dict(width=1.5, dash="dot")
+REFERENCE_OPACITY = .55     # see-through, so it never hides the text in the bars
 
 
 def strip_left_margin(ids: list[int], names: dict) -> int:
@@ -633,8 +634,10 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
         if day is None:
             continue
         bar_top = (pos + .39 + .5) / rows          # top edge of this row's bar, in plot fractions
-        fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1, y1=bar_top,
-                      line=dict(color=colors[appid], **REFERENCE_LINE), layer="above")
+        # Starts above the plot (y0 > 1) so it meets the line coming down from the chart above.
+        fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1.3, y1=bar_top,
+                      line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
+                      opacity=REFERENCE_OPACITY)
     fig.update_yaxes(range=[-.5, rows - .5])
     base_layout(fig, STRIP_ROW * len(ids) + 58)
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
@@ -681,8 +684,11 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
             if day is None or day not in game.index or pd.isna(game.loc[day, y_col]):
                 continue
             y = game.loc[day, y_col]
-            fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=0, y1=1,
-                          line=dict(color=colors[appid], **REFERENCE_LINE), layer="below")
+            # Runs past the bottom edge (y0 < 0) into the margin, so it meets the
+            # line in the stage bars below without a gap.
+            fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=-.2, y1=1,
+                          line=dict(color=colors[appid], **REFERENCE_LINE), layer="below",
+                          opacity=REFERENCE_OPACITY)
             what = (f"levels off on day {day}, after losing {s['lost_pct']:.0f}% from its peak"
                     if s["has_falloff"] else f"peaks on day {day}")
             fig.add_trace(go.Scatter(
