@@ -121,6 +121,7 @@ st.markdown(
     .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
     .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
+    .st-key-chart_box .st-key-strip{margin-top:-.75rem}
     .op-stages{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin:0}
     /* Streamlit pulls markdown up by -1rem at the bottom, which made the cards
        overlap the chart box below; cancel it for the cards row only. */
@@ -568,6 +569,19 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
                   SETTLED_INK, right=True, top=False)
 
 
+def turning_day(s: dict) -> int | None:
+    """The day that links a game's curve to its stage bar: where the falloff
+    levels off, or where a growing game peaks."""
+    if s["has_falloff"]:
+        return s["knee"]
+    if s["has_growth"]:
+        return s["growth_day"]
+    return None
+
+
+REFERENCE_LINE = dict(width=1.5, dash="dot")
+
+
 def strip_left_margin(ids: list[int], names: dict) -> int:
     """Left margin (px) that fits the longest game name in the stage bars; the
     line chart above uses the same margin so both share one days axis."""
@@ -619,6 +633,17 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                                f"{escape(hover)}<extra></extra>"),
                 showlegend=False, width=.78,
             ))
+    # Reference lines: continue each game's dotted line from the chart above
+    # down to the edge of its bar segment. Rows are bottom-up in reversed(ids).
+    rows = len(ids)
+    for pos, appid in enumerate(reversed(ids)):
+        day = turning_day(stages[appid])
+        if day is None:
+            continue
+        bar_top = (pos + .39 + .5) / rows          # top edge of this row's bar, in plot fractions
+        fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1, y1=bar_top,
+                      line=dict(color=colors[appid], **REFERENCE_LINE), layer="above")
+    fig.update_yaxes(range=[-.5, rows - .5])
     base_layout(fig, STRIP_ROW * len(ids) + 58)
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
@@ -650,8 +675,29 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
                      title=SINCE_RELEASE if axis == SINCE_RELEASE and not strip else None)
     fig.update_yaxes(title="Share of peak players" if units == PCT else "Players online at once")
     if strip:
-        fig.update_layout(margin=dict(l=left, r=10, t=12, b=4))
+        # The stage bars below carry the days axis; this chart's bottom edge meets
+        # them, and each game's dotted reference line runs from its curve down into
+        # its bar (see stage_strip).
+        fig.update_xaxes(showticklabels=False, title=None, ticks="")
+        fig.update_layout(margin=dict(l=left, r=10, t=12, b=10))
         fig.update_yaxes(automargin=False)
+        y_col = "smooth_pct" if units == PCT else "smooth"
+        for appid in ids:
+            s = stages[appid]
+            day = turning_day(s)
+            game = data.loc[data["appid"].eq(appid)].set_index("day")
+            if day is None or day not in game.index or pd.isna(game.loc[day, y_col]):
+                continue
+            y = game.loc[day, y_col]
+            fig.add_shape(type="line", xref="x", yref="y", x0=day, x1=day, y0=0, y1=y,
+                          line=dict(color=colors[appid], **REFERENCE_LINE), layer="below")
+            what = (f"levels off on day {day}, after losing {s['lost_pct']:.0f}% from its peak"
+                    if s["has_falloff"] else f"peaks on day {day}")
+            fig.add_trace(go.Scatter(
+                x=[day], y=[y], mode="markers", showlegend=False,
+                marker=dict(size=10, color=colors[appid], line=dict(color=PANEL, width=2)),
+                hovertemplate=f"<b>{escape(names[appid])}</b><br>{escape(what)}<extra></extra>",
+            ))
     return fig
 
 
