@@ -6,6 +6,7 @@ and no red error box is shown.
 """
 from pathlib import Path
 
+import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -27,6 +28,9 @@ def open_app(clear_filters: bool = False) -> AppTest:
 
 # AppIDs in processed/launch_daily.parquet, in build_launch_data.GAMES order.
 ALL_GAMES = [1245620, 1091500, 2358720, 377160, 72850]
+# How many games the app has (grows as games are added).
+N_GAMES = pd.read_parquet(Path(APP_FILE).parent / "processed" / "launch_daily.parquet",
+                          columns=["appid"])["appid"].nunique()
 
 
 def test_default_view_one_game_180_days():
@@ -68,7 +72,7 @@ def test_filters_start_open_and_list_every_game():
     assert_healthy(at)
     assert at.selectbox(key="f_genre").value == "All genres"
     assert at.slider(key="f_price").value == (0, 70)
-    assert len(at.multiselect(key="games").options) == 17
+    assert len(at.multiselect(key="games").options) == N_GAMES
     assert not at.button                                         # no "Clear all" until a filter is on
 
 
@@ -79,7 +83,7 @@ def test_filters_never_drop_picked_games():
     games = at.multiselect(key="games")
     assert games.value == [1245620]                              # still on the chart
     assert set(games.options) == {"Elden Ring", "Rocket League"} # picked + the one match
-    assert "1 of 17 match the filters" in " ".join(m.value for m in at.sidebar.markdown)
+    assert f"1 of {N_GAMES} match the filters" in " ".join(m.value for m in at.sidebar.markdown)
 
 
 def test_genre_counts_follow_other_filters():
@@ -112,4 +116,4 @@ def test_clear_all_resets_every_filter_including_sliders():
     assert at.slider(key="f_price").value == (0, 70)
     assert at.slider(key="f_year").value[0] <= 2011
     assert at.selectbox(key="f_mode").value == "All game types"
-    assert len(at.multiselect(key="games").options) == 17
+    assert len(at.multiselect(key="games").options) == N_GAMES
