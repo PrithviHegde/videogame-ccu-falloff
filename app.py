@@ -45,8 +45,8 @@ REVIEWED = {"yes", "y", "true", "1", "x", "✓", "✔", "ok", "looks good"}   # 
 MAX_DAYS = 180           # data loaded and plotted; the slider zooms within it
 MIN_DAYS = 14
 SMOOTH_DAYS = 7          # rolling average that evens out weekend bumps
-CHART_TOP_ONE_GAME = 328   # px taken by everything above and below the chart, with the stage cards
-CHART_TOP_SEVERAL = 300    # ... without them (several games)
+CHART_TOP_ONE_GAME = 404   # px taken by everything above and below the chart, with the stage cards
+CHART_TOP_SEVERAL = 376    # ... without them (several games)
 CHART_MIN_HEIGHT = 320     # the chart never gets shorter than this
 CHART_HEIGHT = 350       # one game (px); with several, the line chart is shorter and
 STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
@@ -56,17 +56,25 @@ LATE_PEAK_DAY = 14       # a 7-day-average top on or after this day counts as gr
 GROWS_PEAK_DAY = 60      # top this late (or ending above launch week) = "Grows"
 MIN_FALLOFF_PCT = 25     # smaller drops after the top are not called a falloff
 
-INK = "#253249"
-MUTED = "#7B8698"
-GRID = "#E8ECF2"
-PALETTE = ["#5578B7", "#C88077", "#539885", "#8876AF", "#D0A45D",
-           "#4C8B9D", "#AB789E", "#7A8D5F", "#AE8970", "#64768F"]
-FALLOFF_TINT = "rgba(200,128,119,.09)"
-FALLOFF_INK = "#A4655D"
-SETTLED_TINT = "rgba(83,152,133,.09)"
-SETTLED_INK = "#3F7A69"
-GROWTH_TINT = "rgba(85,120,183,.09)"
-GROWTH_INK = "#47689F"
+# Steam's store colors. Text and grid on the navy background:
+INK = "#c7d5e0"          # Steam's body text
+MUTED = "#8f98a0"        # Steam's secondary text
+GRID = "#24364a"
+HEADING = "#ffffff"
+PANEL = "#16202d"        # Steam's content panels
+FONT = "Nunito Sans, Arial, sans-serif"
+# One color per game, in this fixed order. Validated for color-blind separation
+# and contrast on the navy background (dataviz palette checks); slot 1 is Steam blue.
+PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
+MAX_GAMES = len(PALETTE)
+# Stage colors follow Steam's review colors: blue = positive (growth),
+# orange-red = negative (falloff), gold = mixed (settled).
+GROWTH_INK = "#66c0f4"
+GROWTH_TINT = "rgba(102,192,244,.06)"
+FALLOFF_INK = "#f08c5c"
+FALLOFF_TINT = "rgba(224,112,63,.07)"
+SETTLED_INK = "#cbb48a"
+SETTLED_TINT = "rgba(185,160,116,.05)"
 FALLS_OFF, LATE_PEAK, GROWS = "Falls off", "Peaks late", "Grows"
 SHAPE_ICON = {FALLS_OFF: "↘", LATE_PEAK: "↗↘", GROWS: "↗"}
 PCT = "% of peak"
@@ -77,42 +85,51 @@ CALENDAR = "Calendar date"
 st.markdown(
     """
     <style>
-    [data-testid="stApp"], [data-testid="stAppViewContainer"]{background:#F9FAFB;color:#253249}
-    [data-testid="stHeader"]{background:transparent}
+    [data-testid="stApp"]{color:#c7d5e0;
+      background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(62,126,167,.28) 0%, rgba(27,40,56,0) 70%), #1b2838}
+    [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
     .block-container{max-width:1200px;padding-top:1.4rem;padding-bottom:1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
-    h1,h2,h3,h4{color:#253249!important;letter-spacing:-.03em}
+    h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
     div[data-testid="stVerticalBlockBorderWrapper"]{
-      background:#FFFFFF;border:1px solid #E7EAF0!important;
-      border-radius:16px!important;box-shadow:0 3px 18px rgba(32,48,69,.025)
+      background:#16202d;border:1px solid rgba(255,255,255,.06)!important;
+      border-radius:4px!important;box-shadow:0 1px 0 rgba(0,0,0,.25)
     }
-    [data-testid="stCaptionContainer"] p{color:#8793A3;font-size:.8rem}
-    .op-name{font-family:Georgia,serif;font-size:1.6rem;color:#24344B;
-      letter-spacing:-.035em;font-weight:650;line-height:1.15}
+    [data-testid="stCaptionContainer"] p{color:#8f98a0;font-size:.8rem}
+    .op-name{font-size:1.75rem;color:#ffffff;font-weight:700;letter-spacing:-.01em;line-height:1.2}
     [data-testid="stMarkdownContainer"]:has(> .op-name){margin-bottom:0!important}
-    .op-pick{font-size:1.1rem;font-weight:700;color:#24344B;line-height:1.2}
-    .op-picksub{font-size:.8rem;color:#7B8698;margin-top:1px}
+    .op-pick{font-size:1.05rem;font-weight:700;color:#ffffff;line-height:1.2}
+    .op-picksub{font-size:.8rem;color:#8f98a0;margin-top:2px}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
     .op-stages{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin:0}
     /* Streamlit pulls markdown up by -1rem at the bottom, which made the cards
        overlap the chart box below; cancel it for the cards row only. */
     [data-testid="stMarkdownContainer"]:has(> .op-stages){margin-bottom:0!important}
-    .op-card{flex:1 1 200px;background:#FFF;border:1px solid #E7EAF0;
-      border-left:4px solid var(--accent);border-radius:10px;padding:10px 16px}
-    .op-head{display:flex;align-items:center;gap:8px;font-size:.95rem;font-weight:650;color:#27364E}
-    .op-num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;
-      border-radius:50%;background:var(--accent);color:#FFF;font-size:.72rem;font-weight:700}
-    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;margin-top:4px}
-    .op-big{font-size:1.6rem;font-weight:700;color:#1F2D44;letter-spacing:-.03em;line-height:1.15}
-    .op-unit{font-size:.9rem;color:#66748A}
-    .op-arrow{align-self:center;color:#B7C0CD;font-size:1.2rem}
-    section[data-testid="stSidebar"]{background:#F2F4F8;border-right:1px solid #E3E7EE}
+    .op-card{flex:1 1 200px;background:#16202d;border:1px solid rgba(255,255,255,.06);
+      border-top:3px solid var(--accent);border-radius:4px;padding:10px 16px 12px}
+    .op-head{display:flex;align-items:center;gap:8px;font-size:.82rem;font-weight:700;color:#8f98a0;
+      text-transform:uppercase;letter-spacing:.06em}
+    .op-num{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;
+      border-radius:3px;background:var(--accent);color:#0b141d;font-size:.72rem;font-weight:800;
+      letter-spacing:0}
+    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;margin-top:6px}
+    .op-big{font-size:1.75rem;font-weight:800;color:#ffffff;letter-spacing:-.02em;line-height:1.1}
+    .op-unit{font-size:.9rem;color:#8f98a0}
+    .op-arrow{align-self:center;color:#3d5a76;font-size:1.2rem}
+    section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
-    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem}
-    .op-side{font-family:Georgia,serif;font-size:1.35rem;font-weight:650;color:#24344B;
-      letter-spacing:-.02em;line-height:1.2;padding-bottom:8px;border-bottom:1px solid #DCE1E9;
-      margin:0 0 6px}
+    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2a3f55}
+    .op-side{font-size:1.3rem;font-weight:800;color:#ffffff;letter-spacing:-.01em;line-height:1.2;
+      padding-bottom:10px;border-bottom:1px solid #2a3f55;margin:0 0 8px}
+    /* Tabs styled like Steam's store navigation. */
+    [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2a3f55}
+    [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
+      text-transform:uppercase;letter-spacing:.08em;font-size:.8rem!important;font-weight:700}
+    [data-testid="stTabs"] [role="tab"]{color:#8f98a0;padding:0 14px 6px}
+    [data-testid="stTabs"] [role="tab"]:first-child{padding-left:0}
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"],
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] *{color:#ffffff}
     @media (max-width:640px){.op-arrow{display:none}}
     </style>
     """,
@@ -417,16 +434,36 @@ def style_axes(fig: go.Figure, units: str, **where) -> None:
 
 def base_layout(fig: go.Figure, height: int | None) -> None:
     fig.update_layout(
-        template="plotly_white", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
-        font=dict(family="Segoe UI, Inter, sans-serif", color=INK, size=13),
+        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONT, color=INK, size=13),
         margin=dict(l=10, r=10, t=12, b=6), height=height, hovermode="closest",
-        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=GRID, font=dict(color=INK)),
+        # Light hover card with dark text, like Steam's game hover cards.
+        hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
+                        font=dict(color="#1b2838", family=FONT, size=13)),
         legend=dict(orientation="h", y=-0.15, x=0, title=""),
         # No transition animation: when a game is added, the chart changes size and
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
         uirevision="keep",
     )
+
+
+def tint(hex_color: str, alpha: float) -> str:
+    """'#1a9fff', .13 -> 'rgba(26,159,255,0.13)'."""
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> dict[int, int]:
+    """Palette slot per selected game. A game keeps its slot while it stays
+    selected, so adding or removing a game never repaints the others; a new
+    game takes the lowest free slot."""
+    kept = {a: k for a, k in previous.items() if a in selected and k < slots}
+    free = [k for k in range(slots) if k not in kept.values()]
+    for appid in selected:
+        if appid not in kept and free:
+            kept[appid] = free.pop(0)
+    return kept
 
 
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
@@ -442,7 +479,10 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
         ), **where)
     fig.add_trace(go.Scatter(
         x=x, y=game[smooth], mode="lines", name=name, connectgaps=False,
-        line=dict(color=color, width=3), text=text,
+        line=dict(color=color, width=2.5), text=text,
+        # With the daily line shown (one game per chart), a soft fill under the
+        # average, like Steam's own player-count graphs.
+        fill="tozeroy" if show_daily else None, fillcolor=tint(color, .13),
         hovertemplate="%{text}<extra></extra>", showlegend=legend,
     ), **where)
 
@@ -668,7 +708,7 @@ tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on
 data = load_data(DATA_PATH.stat().st_mtime_ns)
 names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
-colors = {appid: PALETTE[i % len(PALETTE)] for i, appid in enumerate(game_ids)}
+colors = {}   # set once the games are picked (see assign_colors)
 stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
 
 if tab_story.open:
@@ -712,7 +752,7 @@ def remove_chip() -> None:
 
 def mark(label: str, changed: bool) -> str:
     """A colored dot on a filter's label while it's in use."""
-    return f"{label} :red[●]" if changed else label
+    return f"{label} :blue[●]" if changed else label
 
 
 DEFINITIONS = """
@@ -759,6 +799,7 @@ with st.sidebar:
     st.markdown(f'<div class="op-pick">Select games</div><div class="op-picksub">{count}</div>',
                 unsafe_allow_html=True)
     ids = st.multiselect("Select games", options=options, key="games", format_func=names.get,
+                         max_selections=MAX_GAMES,
                          label_visibility="collapsed",
                          placeholder="Search for a game to add…" if shown
                          else "No games match the filters")
@@ -819,7 +860,10 @@ if not ids:
             else "No games match these filters. Remove one, or click “Clear all filters”.")
     st.stop()
 
-ids = [i for i in game_ids if i in ids]  # keep a stable order and colors
+ids = [i for i in game_ids if i in ids]  # keep a stable order
+slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
+st.session_state["color_slots"] = slots
+colors = {appid: PALETTE[k] for appid, k in slots.items()}
 
 if len(ids) == 1:
     cards_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
