@@ -323,3 +323,18 @@ def test_option_counts_use_the_other_filters(app, info):
     args = app.filter_args("Action", app.ANY_TYPE, (2010, 2025), (0, 70), **SPANS)
     assert app.option_counts(info, args, "modes", ["Single-player", "Multiplayer"]) == \
         {"Single-player": 1, "Multiplayer": 2}
+
+
+# ------------------------------ app: colors ------------------------------
+
+def test_assign_colors_keeps_slots_when_games_change(app):
+    slots = app.assign_colors([10, 20, 30], {}, slots=8)
+    assert slots == {10: 0, 20: 1, 30: 2}
+    slots = app.assign_colors([10, 30], slots, slots=8)          # 20 removed: others keep theirs
+    assert slots == {10: 0, 30: 2}
+    slots = app.assign_colors([10, 30, 40], slots, slots=8)      # 40 takes the free slot 1
+    assert slots == {10: 0, 30: 2, 40: 1}
+
+
+def test_tint(app):
+    assert app.tint("#1a9fff", .13) == "rgba(26,159,255,0.13)"

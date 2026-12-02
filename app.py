@@ -45,9 +45,9 @@ REVIEWED = {"yes", "y", "true", "1", "x", "✓", "✔", "ok", "looks good"}   # 
 MAX_DAYS = 180           # data loaded and plotted; the slider zooms within it
 MIN_DAYS = 14
 SMOOTH_DAYS = 7          # rolling average that evens out weekend bumps
-CHART_TOP_ONE_GAME = 328   # px taken by everything above and below the chart, with the stage cards
-CHART_TOP_SEVERAL = 300    # ... without them (several games)
-CHART_MIN_HEIGHT = 320     # the chart never gets shorter than this
+CHART_TOP_ONE_GAME = 520   # px taken by everything above and below the chart, with the stage cards
+CHART_TOP_SEVERAL = 442    # ... without them (several games)
+CHART_MIN_HEIGHT = 300     # the chart never gets shorter than this
 CHART_HEIGHT = 350       # one game (px); with several, the line chart is shorter and
 STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
 TAIL_DAYS = 30           # the settled level is the average of the last 30 days
@@ -56,17 +56,26 @@ LATE_PEAK_DAY = 14       # a 7-day-average top on or after this day counts as gr
 GROWS_PEAK_DAY = 60      # top this late (or ending above launch week) = "Grows"
 MIN_FALLOFF_PCT = 25     # smaller drops after the top are not called a falloff
 
-INK = "#253249"
-MUTED = "#7B8698"
-GRID = "#E8ECF2"
-PALETTE = ["#5578B7", "#C88077", "#539885", "#8876AF", "#D0A45D",
-           "#4C8B9D", "#AB789E", "#7A8D5F", "#AE8970", "#64768F"]
-FALLOFF_TINT = "rgba(200,128,119,.09)"
-FALLOFF_INK = "#A4655D"
-SETTLED_TINT = "rgba(83,152,133,.09)"
-SETTLED_INK = "#3F7A69"
-GROWTH_TINT = "rgba(85,120,183,.09)"
-GROWTH_INK = "#47689F"
+# Steam's store colors. Text and grid on the navy background:
+INK = "#c7d5e0"          # Steam's body text
+MUTED = "#8f98a0"        # Steam's secondary text
+GRID = "#24364a"
+HEADING = "#ffffff"
+PANEL = "#16202d"        # Steam's content panels
+FONT = "Figtree, Arial, sans-serif"
+DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
+# One color per game, in this fixed order. Validated for color-blind separation
+# and contrast on the navy background (dataviz palette checks); slot 1 is Steam blue.
+PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
+MAX_GAMES = len(PALETTE)
+# Stage colors follow Steam's review colors: blue = positive (growth),
+# orange-red = negative (falloff), gold = mixed (settled).
+GROWTH_INK = "#66c0f4"
+GROWTH_TINT = "rgba(102,192,244,.06)"
+FALLOFF_INK = "#f08c5c"
+FALLOFF_TINT = "rgba(224,112,63,.07)"
+SETTLED_INK = "#cbb48a"
+SETTLED_TINT = "rgba(185,160,116,.05)"
 FALLS_OFF, LATE_PEAK, GROWS = "Falls off", "Peaks late", "Grows"
 SHAPE_ICON = {FALLS_OFF: "↘", LATE_PEAK: "↗↘", GROWS: "↗"}
 PCT = "% of peak"
@@ -77,42 +86,75 @@ CALENDAR = "Calendar date"
 st.markdown(
     """
     <style>
-    [data-testid="stApp"], [data-testid="stAppViewContainer"]{background:#F9FAFB;color:#253249}
-    [data-testid="stHeader"]{background:transparent}
+    [data-testid="stApp"]{color:#c7d5e0;
+      background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(62,126,167,.28) 0%, rgba(27,40,56,0) 70%), #1b2838}
+    [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
     .block-container{max-width:1200px;padding-top:1.4rem;padding-bottom:1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
-    h1,h2,h3,h4{color:#253249!important;letter-spacing:-.03em}
+    h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
     div[data-testid="stVerticalBlockBorderWrapper"]{
-      background:#FFFFFF;border:1px solid #E7EAF0!important;
-      border-radius:16px!important;box-shadow:0 3px 18px rgba(32,48,69,.025)
+      background:#16202d;border:1px solid rgba(255,255,255,.06)!important;
+      border-radius:4px!important;box-shadow:0 1px 0 rgba(0,0,0,.25)
     }
-    [data-testid="stCaptionContainer"] p{color:#8793A3;font-size:.8rem}
-    .op-name{font-family:Georgia,serif;font-size:1.6rem;color:#24344B;
-      letter-spacing:-.035em;font-weight:650;line-height:1.15}
+    [data-testid="stCaptionContainer"] p{color:#8f98a0;font-size:.92rem}
+    /* Streamlit's top toolbar (Deploy, menu) is a transparent strip across the top
+       60px; it swallowed clicks on the tab labels. Let clicks through its empty part. */
+    [data-testid="stToolbar"]{pointer-events:none}
+    [data-testid="stToolbar"] button,[data-testid="stToolbar"] a,
+    [data-testid="stToolbar"] [role="button"]{pointer-events:auto}
+    .op-mast{display:flex;align-items:center;gap:12px;padding:0 0 10px;margin-bottom:0;
+      border-bottom:1px solid #2a3f55}
+    .op-logo{width:38px;height:38px;flex:none}
+    .op-word{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.75rem;font-weight:700;
+      letter-spacing:.06em;text-transform:uppercase;color:#ffffff;line-height:1}
+    .op-word span{color:#1a9fff;margin-left:.3em}
+    [data-testid="stMarkdownContainer"]:has(> .op-mast){margin-bottom:0!important}
+    .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:3rem;font-weight:700;
+      color:#ffffff;line-height:1.05;letter-spacing:.005em;margin:-10px 0 0}
+    [data-testid="stMarkdownContainer"]:has(> .op-hero){margin-bottom:0!important}
+    .op-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:2.1rem;color:#ffffff;
+      font-weight:700;letter-spacing:.005em;line-height:1.15}
+    [data-testid="stWidgetLabel"] p,[data-testid="stWidgetLabel"] label{font-size:1rem!important;
+      color:#c7d5e0!important}
+    [data-testid="stMarkdownContainer"] p,[data-testid="stMarkdownContainer"] li{font-size:1.02rem}
     [data-testid="stMarkdownContainer"]:has(> .op-name){margin-bottom:0!important}
-    .op-pick{font-size:1.1rem;font-weight:700;color:#24344B;line-height:1.2}
-    .op-picksub{font-size:.8rem;color:#7B8698;margin-top:1px}
+    .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
+    .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
+    .st-key-chart_box .st-key-strip{margin-top:-.75rem}
     .op-stages{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin:0}
     /* Streamlit pulls markdown up by -1rem at the bottom, which made the cards
        overlap the chart box below; cancel it for the cards row only. */
     [data-testid="stMarkdownContainer"]:has(> .op-stages){margin-bottom:0!important}
-    .op-card{flex:1 1 200px;background:#FFF;border:1px solid #E7EAF0;
-      border-left:4px solid var(--accent);border-radius:10px;padding:10px 16px}
-    .op-head{display:flex;align-items:center;gap:8px;font-size:.95rem;font-weight:650;color:#27364E}
-    .op-num{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;
-      border-radius:50%;background:var(--accent);color:#FFF;font-size:.72rem;font-weight:700}
-    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;margin-top:4px}
-    .op-big{font-size:1.6rem;font-weight:700;color:#1F2D44;letter-spacing:-.03em;line-height:1.15}
-    .op-unit{font-size:.9rem;color:#66748A}
-    .op-arrow{align-self:center;color:#B7C0CD;font-size:1.2rem}
-    section[data-testid="stSidebar"]{background:#F2F4F8;border-right:1px solid #E3E7EE}
+    .op-card{flex:1 1 200px;background:#16202d;border:1px solid rgba(255,255,255,.06);
+      border-top:3px solid var(--accent);border-radius:4px;padding:10px 16px 12px}
+    .op-head{display:flex;align-items:center;gap:8px;font-size:.92rem;font-weight:700;color:#a7b3bf;
+      text-transform:uppercase;letter-spacing:.06em}
+    .op-num{display:inline-flex;align-items:center;justify-content:center;width:21px;height:21px;
+      border-radius:3px;background:var(--accent);color:#0b141d;font-size:.8rem;font-weight:800;
+      letter-spacing:0}
+    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 10px;margin-top:8px}
+    .op-big{font-size:2.05rem;font-weight:800;color:#ffffff;letter-spacing:-.02em;line-height:1.1}
+    .op-unit{font-size:1.08rem;color:#a7b3bf;font-weight:500}
+    /* Falloff shown like a Steam discount badge. */
+    .op-sale{display:inline-block;background:#4c6b22;color:#beee11;padding:1px 10px 2px;
+      border-radius:2px;font-size:1.85rem}
+    .op-arrow{align-self:center;color:#3d5a76;font-size:1.2rem}
+    section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
-    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem}
-    .op-side{font-family:Georgia,serif;font-size:1.35rem;font-weight:650;color:#24344B;
-      letter-spacing:-.02em;line-height:1.2;padding-bottom:8px;border-bottom:1px solid #DCE1E9;
-      margin:0 0 6px}
+    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2a3f55}
+    .op-side{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.7rem;font-weight:700;
+      color:#ffffff;letter-spacing:.03em;text-transform:uppercase;line-height:1.15;
+      padding-bottom:10px;border-bottom:1px solid #2a3f55;margin:0 0 8px}
+    /* Tabs styled like Steam's store navigation. */
+    [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2a3f55}
+    [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
+      text-transform:uppercase;letter-spacing:.08em;font-size:.95rem!important;font-weight:700}
+    [data-testid="stTabs"] [role="tab"]{color:#8f98a0;padding:0 14px 6px}
+    [data-testid="stTabs"] [role="tab"]:first-child{padding-left:0}
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"],
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] *{color:#ffffff}
     @media (max-width:640px){.op-arrow{display:none}}
     </style>
     """,
@@ -409,24 +451,44 @@ def x_range(data: pd.DataFrame, ids: list[int], axis: str, days: int):
 
 def style_axes(fig: go.Figure, units: str, **where) -> None:
     fig.update_xaxes(showline=True, linecolor=GRID, gridcolor=GRID, zeroline=False,
-                     tickfont=dict(color=MUTED), **where)
-    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED),
+                     tickfont=dict(color=MUTED, size=13), **where)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED, size=13),
                      rangemode="tozero", ticksuffix="%" if units == PCT else "",
                      range=[0, 105] if units == PCT else None, **where)
 
 
 def base_layout(fig: go.Figure, height: int | None) -> None:
     fig.update_layout(
-        template="plotly_white", paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",
-        font=dict(family="Segoe UI, Inter, sans-serif", color=INK, size=13),
+        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONT, color=INK, size=14),
         margin=dict(l=10, r=10, t=12, b=6), height=height, hovermode="closest",
-        hoverlabel=dict(bgcolor="#FFFFFF", bordercolor=GRID, font=dict(color=INK)),
+        # Light hover card with dark text, like Steam's game hover cards.
+        hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
+                        font=dict(color="#1b2838", family=FONT, size=14)),
         legend=dict(orientation="h", y=-0.15, x=0, title=""),
         # No transition animation: when a game is added, the chart changes size and
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
         uirevision="keep",
     )
+
+
+def tint(hex_color: str, alpha: float) -> str:
+    """'#1a9fff', .13 -> 'rgba(26,159,255,0.13)'."""
+    r, g, b = (int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({r},{g},{b},{alpha})"
+
+
+def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> dict[int, int]:
+    """Palette slot per selected game. A game keeps its slot while it stays
+    selected, so adding or removing a game never repaints the others; a new
+    game takes the lowest free slot."""
+    kept = {a: k for a, k in previous.items() if a in selected and k < slots}
+    free = [k for k in range(slots) if k not in kept.values()]
+    for appid in selected:
+        if appid not in kept and free:
+            kept[appid] = free.pop(0)
+    return kept
 
 
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
@@ -442,7 +504,10 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
         ), **where)
     fig.add_trace(go.Scatter(
         x=x, y=game[smooth], mode="lines", name=name, connectgaps=False,
-        line=dict(color=color, width=3), text=text,
+        line=dict(color=color, width=2.5), text=text,
+        # With the daily line shown (one game per chart), a soft fill under the
+        # average, like Steam's own player-count graphs.
+        fill="tozeroy" if show_daily else None, fillcolor=tint(color, .13),
         hovertemplate="%{text}<extra></extra>", showlegend=legend,
     ), **where)
 
@@ -468,14 +533,8 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
             x=to_x(game, day, axis), y=0.97 if top else 0.04, xref=xref, yref=paper,
             xanchor="right" if right else "left", yanchor="top" if top else "bottom",
             showarrow=False, align="right" if right else "left", text=text,
-            font=dict(size=12, color=color), xshift=-8 if right else 8,
+            font=dict(size=14, color=color), xshift=-8 if right else 8,
         )
-
-    level = s["settled_pct"] if units == PCT else s["settled"]
-    tail_line = dict(type="line", xref=xref, yref=yref,
-                     x0=to_x(game, max(s["knee"] or 0, s["tail_start"]) - 0.5, axis),
-                     x1=to_x(game, end, axis), y0=level, y1=level,
-                     line=dict(color=SETTLED_INK, width=2, dash="dot"))
 
     if s["has_growth"]:
         band(-0.5, s["growth_day"], GROWTH_TINT)
@@ -489,7 +548,6 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
         fig.add_shape(type="line", xref=xref, yref=paper, x0=to_x(game, knee, axis),
                       x1=to_x(game, knee, axis), y0=0, y1=1,
                       line=dict(color=SETTLED_INK, width=1.3, dash="dash"))
-        fig.add_shape(**tail_line)
         if labels:
             # Keep the falloff label inside the visible window when it's zoomed in.
             label(min(knee, days - 1), f"<b>FALLOFF</b><br>{falloff_text(s)}",
@@ -498,10 +556,23 @@ def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axi
                 label(knee, f"<b>SETTLED</b> from day {knee}<br>{settled_text(s)}",
                       SETTLED_INK, right=False)
     else:
-        fig.add_shape(**tail_line)
         if labels and days - 1 >= s["tail_start"]:
             label(days - 1, f"<b>DAYS {s['tail_start']}–{s['last_day']}</b><br>{settled_text(s)}",
                   SETTLED_INK, right=True, top=False)
+
+
+def turning_day(s: dict) -> int | None:
+    """The day that links a game's curve to its stage bar: where the falloff
+    levels off, or where a growing game peaks."""
+    if s["has_falloff"]:
+        return s["knee"]
+    if s["has_growth"]:
+        return s["growth_day"]
+    return None
+
+
+REFERENCE_LINE = dict(width=1.5, dash="dot")
+REFERENCE_OPACITY = .55     # see-through, so it never hides the text in the bars
 
 
 def strip_left_margin(ids: list[int], names: dict) -> int:
@@ -550,17 +621,30 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                 x=[x1 - x0], base=[x0], y=[label], orientation="h",
                 marker=dict(color=color, opacity=alpha, line_width=0),
                 text=[text], textposition="inside", insidetextanchor="middle",
-                textfont=dict(size=12, color="#FFFFFF" if alpha > .5 else INK),
+                textfont=dict(size=13, color="#FFFFFF" if alpha > .5 else INK),
                 hovertemplate=(f"<b>{escape(name)}</b> · {escape(s['shape'])}<br>"
                                f"{escape(hover)}<extra></extra>"),
                 showlegend=False, width=.78,
             ))
+    # Reference lines: continue each game's dotted line from the chart above
+    # down to the edge of its bar segment. Rows are bottom-up in reversed(ids).
+    rows = len(ids)
+    for pos, appid in enumerate(reversed(ids)):
+        day = turning_day(stages[appid])
+        if day is None:
+            continue
+        bar_top = (pos + .39 + .5) / rows          # top edge of this row's bar, in plot fractions
+        # Starts above the plot (y0 > 1) so it meets the line coming down from the chart above.
+        fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1.3, y1=bar_top,
+                      line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
+                      opacity=REFERENCE_OPACITY)
+    fig.update_yaxes(range=[-.5, rows - .5])
     base_layout(fig, STRIP_ROW * len(ids) + 58)
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
-    fig.update_yaxes(showgrid=False, automargin=False, tickfont=dict(color=INK, size=13))
+    fig.update_yaxes(showgrid=False, automargin=False, tickfont=dict(color=INK, size=14))
     fig.update_xaxes(showgrid=False, showline=True, linecolor=GRID, zeroline=False,
-                     tickfont=dict(color=MUTED), range=x_range(data, ids, SINCE_RELEASE, days),
+                     tickfont=dict(color=MUTED, size=13), range=x_range(data, ids, SINCE_RELEASE, days),
                      title=SINCE_RELEASE)
     return fig
 
@@ -586,19 +670,57 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
                      title=SINCE_RELEASE if axis == SINCE_RELEASE and not strip else None)
     fig.update_yaxes(title="Share of peak players" if units == PCT else "Players online at once")
     if strip:
-        fig.update_layout(margin=dict(l=left, r=10, t=12, b=4))
+        # The stage bars below carry the days axis; this chart's bottom edge meets
+        # them, and each game's dotted reference line runs from its curve down into
+        # its bar (see stage_strip).
+        fig.update_xaxes(showticklabels=False, title=None, ticks="")
+        fig.update_layout(margin=dict(l=left, r=10, t=12, b=10))
         fig.update_yaxes(automargin=False)
+        y_col = "smooth_pct" if units == PCT else "smooth"
+        for appid in ids:
+            s = stages[appid]
+            day = turning_day(s)
+            game = data.loc[data["appid"].eq(appid)].set_index("day")
+            if day is None or day not in game.index or pd.isna(game.loc[day, y_col]):
+                continue
+            y = game.loc[day, y_col]
+            # Runs past the bottom edge (y0 < 0) into the margin, so it meets the
+            # line in the stage bars below without a gap.
+            fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=-.2, y1=1,
+                          line=dict(color=colors[appid], **REFERENCE_LINE), layer="below",
+                          opacity=REFERENCE_OPACITY)
+            what = (f"levels off on day {day}, after losing {s['lost_pct']:.0f}% from its peak"
+                    if s["has_falloff"] else f"peaks on day {day}")
+            fig.add_trace(go.Scatter(
+                x=[day], y=[y], mode="markers", showlegend=False,
+                marker=dict(size=16, color=colors[appid], opacity=0),   # hover target only
+                hovertemplate=f"<b>{escape(names[appid])}</b><br>{escape(what)}<extra></extra>",
+            ))
     return fig
+
+
+def headline_text(s: dict) -> tuple[str, str]:
+    """The one number a panel title shows, and its color."""
+    if s["has_falloff"]:
+        return f"−{s['lost_pct']:.0f}% in {s['falloff_days']} days", FALLOFF_INK
+    if s["has_growth"]:
+        return f"up {change_text(s['growth_x'])} by day {s['growth_day']}", GROWTH_INK
+    return "", INK
 
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
                     names: dict, units: str, axis: str, days: int) -> go.Figure:
+    """One panel per game. No fixed height: it stretches to the window like the
+    line chart (see the chart box on the page)."""
     ncols = 2
     nrows = math.ceil(len(ids) / ncols)
-    titles = [f"{escape(names[i])}<br><span style='font-size:11px;color:{MUTED}'>"
-              f"{escape(shape_summary(stages[i]))}</span>" for i in ids]
+    titles = []
+    for i in ids:
+        text, color = headline_text(stages[i])
+        titles.append(f"<b>{escape(names[i])}</b>"
+                      + (f"   <span style='color:{color}'>{escape(text)}</span>" if text else ""))
     fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=titles,
-                        vertical_spacing=min(0.16, 0.36 / nrows), horizontal_spacing=0.08)
+                        vertical_spacing=.14 if nrows > 1 else .1, horizontal_spacing=.07)
     for i, appid in enumerate(ids):
         r, c = divmod(i, ncols)
         where = dict(row=r + 1, col=c + 1)
@@ -611,8 +733,15 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
                         xref=f"x{suffix}", yref=f"y{suffix}")
         style_axes(fig, units, **where)
         fig.update_xaxes(range=x_range(data, [appid], axis, days), **where)
-    base_layout(fig, max(300, nrows * 230))
-    fig.update_layout(margin=dict(t=60))
+        if axis == SINCE_RELEASE and r == nrows - 1:
+            fig.update_xaxes(title=SINCE_RELEASE, **where)
+    base_layout(fig, None)
+    fig.update_layout(margin=dict(l=10, r=10, t=44, b=10))
+    # Titles left-aligned over each panel, at the same size as the rest of the page.
+    for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
+        suffix = "" if i == 0 else str(i + 1)
+        ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left",
+                   font=dict(size=17, color=HEADING, family=FONT))
     return fig
 
 
@@ -651,7 +780,8 @@ def stage_cards(s: dict, accent: str) -> str:
             first = card(1, "Launch peak", f"{s['peak']:,.0f}", f"on day {s['peak_day']}",
                          accent, f"Most players at once: {d:%b} {d.day}, {d.year}")
         if s["has_falloff"]:
-            second = card(2, "Falloff", f"−{s['lost_pct']:.0f}%", f"in {s['falloff_days']} days",
+            second = card(2, "Falloff", f'<span class="op-sale">−{s["lost_pct"]:.0f}%</span>',
+                          f"in {s['falloff_days']} days",
                           FALLOFF_INK, f"Leveling off on day {s['knee']}")
         else:
             second = card(2, "Falloff", "—", "no clear leveling-off", FALLOFF_INK,
@@ -662,13 +792,24 @@ def stage_cards(s: dict, accent: str) -> str:
     return f'<div class="op-stages">{arrow.join(cards)}</div>'
 
 
+LOGO = (
+    '<svg class="op-logo" viewBox="0 0 38 38" aria-hidden="true">'
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#47bfff"/><stop offset="1" stop-color="#1a44c2"/></linearGradient></defs>'
+    '<rect width="38" height="38" rx="5" fill="url(#g)"/>'
+    '<polyline points="7,10 13,12 17,22 23,26 31,28" fill="none" stroke="#fff" stroke-width="3" '
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+)
+st.markdown(f'<div class="op-mast">{LOGO}<div class="op-word">Player<span>Falloff</span></div></div>',
+            unsafe_allow_html=True)
+
 tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change="rerun",
                                    bind="query-params")
 
 data = load_data(DATA_PATH.stat().st_mtime_ns)
 names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
-colors = {appid: PALETTE[i % len(PALETTE)] for i, appid in enumerate(game_ids)}
+colors = {}   # set once the games are picked (see assign_colors)
 stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
 
 if tab_story.open:
@@ -679,7 +820,7 @@ if tab_story.open:
     st.stop()
 
 st.markdown(
-    '<div class="op-name">How fast do players leave after launch?</div>',
+    '<div class="op-hero">How fast do players leave after launch?</div>',
     unsafe_allow_html=True,
 )
 
@@ -712,7 +853,7 @@ def remove_chip() -> None:
 
 def mark(label: str, changed: bool) -> str:
     """A colored dot on a filter's label while it's in use."""
-    return f"{label} :red[●]" if changed else label
+    return f"{label} :blue[●]" if changed else label
 
 
 DEFINITIONS = """
@@ -759,6 +900,7 @@ with st.sidebar:
     st.markdown(f'<div class="op-pick">Select games</div><div class="op-picksub">{count}</div>',
                 unsafe_allow_html=True)
     ids = st.multiselect("Select games", options=options, key="games", format_func=names.get,
+                         max_selections=MAX_GAMES,
                          label_visibility="collapsed",
                          placeholder="Search for a game to add…" if shown
                          else "No games match the filters")
@@ -819,7 +961,10 @@ if not ids:
             else "No games match these filters. Remove one, or click “Clear all filters”.")
     st.stop()
 
-ids = [i for i in game_ids if i in ids]  # keep a stable order and colors
+ids = [i for i in game_ids if i in ids]  # keep a stable order
+slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
+st.session_state["color_slots"] = slots
+colors = {appid: PALETTE[k] for appid, k in slots.items()}
 
 if len(ids) == 1:
     cards_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
@@ -835,10 +980,11 @@ if len(ids) == 1:
 # window is resized).
 layout = st.session_state.get("layout", "One chart") if len(ids) > 1 else "One chart"
 strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
-if layout == "One chart":
+if True:   # every view stretches to the bottom of the window
     above = (CHART_TOP_ONE_GAME if len(ids) == 1
              else CHART_TOP_SEVERAL + (STRIP_ROW * len(ids) + 58 if strip else 0))
-    height = f"max({CHART_MIN_HEIGHT}px, calc(100vh - {above}px))"
+    least = CHART_MIN_HEIGHT if layout == "One chart" else 300 * math.ceil(len(ids) / 2)
+    height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
             # Doubled class names: more specific than Streamlit's own height rules.
             # Streamlit gives the chart a fixed "flex: 0 0 450px" slot; replace its size.

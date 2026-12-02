@@ -1,6 +1,11 @@
 [theme]
-base = "light"
-primaryColor = "#BB5967"
-backgroundColor = "#F9FAFB"
-secondaryBackgroundColor = "#F2F4F8"
-textColor = "#253249"
+# Steam's store colors: navy background, blue-grey text, Steam's interface blue.
+base = "dark"
+primaryColor = "#1a9fff"
+backgroundColor = "#1b2838"
+secondaryBackgroundColor = "#223449"
+textColor = "#c7d5e0"
+font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap"
+headingFont = "Barlow Condensed:https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap"
+borderColor = "#2a3f55"
+baseRadius = "4px"
