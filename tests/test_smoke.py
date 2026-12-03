@@ -116,6 +116,45 @@ def test_calendar_axis_players_and_short_window():
     assert_healthy(at)
 
 
+@pytest.mark.parametrize(("layout", "axis", "game_count"), [
+    ("One chart", "Days since release", 1),
+    ("One chart", "Days since release", 2),
+    ("One chart", "Calendar date", 2),
+    ("Side by side", "Days since release", 2),
+])
+def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
+    at = open_app()
+    at.multiselect(key="games").set_value(ALL_GAMES[:game_count])
+    at.button_group(key="axis").set_value(axis)
+    at.run()
+    if game_count > 1:
+        at.button_group(key="layout").set_value(layout).run()
+    assert_healthy(at)
+    assert at.button_group(key="curve").value == "7-day average"
+    average = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+
+    at.button_group(key="curve").set_value("Daily peak").run()
+    assert_healthy(at)
+    daily = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    average_lines = [trace for trace in average[0]["data"] if trace["mode"] == "lines"]
+    daily_lines = [trace for trace in daily[0]["data"] if trace["mode"] == "lines"]
+    assert len(average_lines) == len(daily_lines) == game_count * 2
+    for peak, smooth in zip(average_lines[::2], average_lines[1::2]):
+        assert peak["name"].endswith(" · daily peak")
+        assert peak["line"]["color"] == smooth["line"]["color"]
+        assert peak["text"] == smooth["text"]
+        if smooth["showlegend"]:
+            assert not peak["showlegend"]
+            assert peak["legendgroup"] == smooth["legendgroup"]
+    for index, (before, after) in enumerate(zip(average_lines, daily_lines)):
+        faint = (1, .35)
+        prominent = (2.5, 1)
+        expected = (faint, prominent) if index % 2 == 0 else (prominent, faint)
+        assert (before["line"].pop("width"), before.pop("opacity")) == expected[0]
+        assert (after["line"].pop("width"), after.pop("opacity")) == expected[1]
+    assert average == daily
+
+
 @pytest.mark.parametrize("games", [[], ALL_GAMES[1:2], ALL_GAMES[1:3]])
 def test_dashboard_settings_survive_a_story_tab_visit(games):
     at = open_app()
@@ -127,6 +166,7 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     at.slider(key="days").set_value(30)
     at.button_group(key="units").set_value("Players")
     at.button_group(key="axis").set_value("Calendar date")
+    at.button_group(key="curve").set_value("Daily peak")
     if len(games) > 1:
         at.button_group(key="layout").set_value("Side by side")
     at.run()
@@ -154,6 +194,7 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     assert at.slider(key="days").value == 30
     assert at.button_group(key="units").value == "Players"
     assert at.button_group(key="axis").value == "Calendar date"
+    assert at.button_group(key="curve").value == "Daily peak"
     if len(games) > 1:
         assert at.button_group(key="layout").value == "Side by side"
     assert bool(at.get("plotly_chart")) == bool(games)

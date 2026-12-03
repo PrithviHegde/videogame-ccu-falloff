@@ -111,7 +111,7 @@ def test_dashboard_is_still_the_first_tab():
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
     assert at.multiselect(key="games")          # the dashboard's game picker is on screen
-    assert len(at.button_group) == 2            # its units and axis controls, no story picker
+    assert {group.key for group in at.button_group} == {"units", "axis", "curve"}
 
 
 def test_story_tab_shows_a_story_and_hides_the_dashboard():

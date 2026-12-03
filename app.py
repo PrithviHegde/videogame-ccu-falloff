@@ -86,6 +86,7 @@ PCT = "% of peak"
 PLAYERS = "Players"
 SINCE_RELEASE = "Days since release"
 CALENDAR = "Calendar date"
+AVERAGE, DAILY_PEAK = "7-day average", "Daily peak"
 
 st.markdown(
     """
@@ -496,24 +497,28 @@ def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> 
 
 
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
-             axis: str, show_daily: bool, legend: bool, legend_name: str | None = None,
+             axis: str, show_daily: bool, legend: bool, fill_average: bool,
+             legend_name: str | None = None, emphasize_daily: bool = False,
              **where) -> None:
     raw, smooth = ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
+    legend_group = name if legend and show_daily else None
     if show_daily:
         fig.add_trace(go.Scatter(
             x=x, y=game[raw], mode="lines", name=f"{name} · daily peak",
-            line=dict(color=color, width=1), opacity=.35, connectgaps=False,
+            line=dict(color=color, width=2.5 if emphasize_daily else 1),
+            opacity=1 if emphasize_daily else .35, connectgaps=False,
             text=text, hovertemplate="%{text}<extra></extra>", showlegend=False,
+            legendgroup=legend_group,
         ), **where)
     fig.add_trace(go.Scatter(
         x=x, y=game[smooth], mode="lines", name=legend_name or name, connectgaps=False,
-        line=dict(color=color, width=2.5), text=text,
-        # With the daily line shown (one game per chart), a soft fill under the
-        # average, like Steam's own player-count graphs.
-        fill="tozeroy" if show_daily else None, fillcolor=tint(color, .13),
-        hovertemplate="%{text}<extra></extra>", showlegend=legend,
+        line=dict(color=color, width=1 if emphasize_daily else 2.5),
+        opacity=.35 if emphasize_daily else 1, text=text,
+        # Keep the soft fill under the average for charts with one game per plot.
+        fill="tozeroy" if fill_average else None, fillcolor=tint(color, .13),
+        hovertemplate="%{text}<extra></extra>", showlegend=legend, legendgroup=legend_group,
     ), **where)
 
 
@@ -661,7 +666,7 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
 
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
                 units: str, axis: str, days: int, left: int | None = None,
-                labels: dict[int, list[str]] | None = None) -> go.Figure:
+                labels: dict[int, list[str]] | None = None, curve: str | None = None) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
@@ -673,7 +678,8 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
     for appid in ids:
         legend_name = "<br>".join(map(escape, labels[appid])) if legend and labels else None
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
-                 units, axis, show_daily=single, legend=legend, legend_name=legend_name)
+                 units, axis, show_daily=single or curve is not None, legend=legend,
+                 fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK)
     if single:
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
                         units, axis, days, labels=True)
@@ -723,7 +729,7 @@ def headline_text(s: dict) -> tuple[str, str]:
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
                     names: dict, units: str, axis: str, days: int,
-                    dashboard: bool = False) -> go.Figure:
+                    dashboard: bool = False, curve: str = AVERAGE) -> go.Figure:
     """One panel per game. No fixed height: it stretches to the window like the
     line chart (see the chart box on the page)."""
     ncols = 2
@@ -750,7 +756,8 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         where = dict(row=r + 1, col=c + 1)
         game = data.loc[data["appid"].eq(appid)]
         add_game(fig, game, names[appid], colors[appid], units, axis,
-                 show_daily=True, legend=False, **where)
+                 show_daily=True, legend=False, fill_average=True,
+                 emphasize_daily=curve == DAILY_PEAK, **where)
         n = r * ncols + c + 1
         suffix = "" if n == 1 else str(n)
         add_stage_bands(fig, game, stages[appid], units, axis, days, labels=False,
@@ -863,7 +870,7 @@ if tab_story.open:
     # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
     # Save the dashboard values separately while its widgets are unmounted.
     if "dashboard_state" not in state:
-        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout")
+        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout", "curve")
         state["dashboard_state"] = {key: state[key] for key in keys if key in state}
     with tab_story:
         # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
@@ -994,9 +1001,11 @@ with st.sidebar:
 state.setdefault("days", MAX_DAYS)
 state.setdefault("units", PCT)
 state.setdefault("axis", SINCE_RELEASE)
+state.setdefault("curve", AVERAGE)
 with st.container(border=True):
-    days_col, units_col, axis_col = st.columns([2.4, 2, 2.4], gap="large",
-                                               vertical_alignment="bottom")
+    days_col, units_col, axis_col, curve_col = st.columns(
+        [2.4, 2, 2.4, 2.6], gap="medium", vertical_alignment="bottom"
+    )
     with days_col:
         days = st.slider("Days after release", min_value=MIN_DAYS, max_value=MAX_DAYS,
                          step=1, key="days")
@@ -1010,6 +1019,9 @@ with st.container(border=True):
             "Time axis", [SINCE_RELEASE, CALENDAR], required=True,
             key="axis", width="stretch",
             format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
+    with curve_col:
+        curve = st.segmented_control("Emphasize", [AVERAGE, DAILY_PEAK], required=True,
+                                     key="curve", width="stretch")
 
 if not ids:
     st.info("Pick a game in the sidebar to start." if shown
@@ -1070,7 +1082,7 @@ with st.container(border=True, key="chart_box"):
     if layout == "One chart":
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
         st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                                    labels=comparison_labels),
+                                    labels=comparison_labels, curve=curve),
                         width="stretch", config=config, key="trend")
         if strip:
             st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left,
@@ -1090,5 +1102,5 @@ with st.container(border=True, key="chart_box"):
             }}
             </style>""")
         st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days,
-                                        dashboard=True),
+                                        dashboard=True, curve=curve),
                         width="stretch", config=config, key="trend")
