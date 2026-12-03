@@ -7,6 +7,7 @@ and no red error box is shown.
 from pathlib import Path
 
 import pandas as pd
+import pytest
 from streamlit.testing.v1 import AppTest
 
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -58,6 +59,49 @@ def test_calendar_axis_players_and_short_window():
     at.button_group(key="units").set_value("Players").run()
     at.slider(key="days").set_value(14).run()
     assert_healthy(at)
+
+
+@pytest.mark.parametrize("games", [[], ALL_GAMES[1:2], ALL_GAMES[1:3]])
+def test_dashboard_settings_survive_a_story_tab_visit(games):
+    at = open_app()
+    at.multiselect(key="games").set_value(games).run()
+    at.slider(key="f_price").set_value((0, 20))
+    at.slider(key="f_year").set_value((2015, 2020))
+    at.selectbox(key="f_genre").set_value("Sports")
+    at.selectbox(key="f_mode").set_value("Multiplayer")
+    at.slider(key="days").set_value(30)
+    at.button_group(key="units").set_value("Players")
+    at.button_group(key="axis").set_value("Calendar date")
+    if len(games) > 1:
+        at.button_group(key="layout").set_value("Side by side")
+    at.run()
+
+    at.session_state["view"] = "Data Story"
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story")
+    assert not at.multiselect
+    at.run()  # Staying in Data Story for another rerun also keeps the dashboard state.
+
+    at.session_state["view"] = "Interactive"
+    at.run()
+    assert_healthy(at)
+    picker = at.multiselect(key="games")
+    assert picker.value == games
+    if games:
+        # The browser remounts the picker with no previous widget state.
+        assert picker.proto.set_value
+        assert list(picker.proto.raw_values) == picker.values
+    assert at.slider(key="f_price").value == (0, 20)
+    assert at.slider(key="f_year").value == (2015, 2020)
+    assert at.selectbox(key="f_genre").value == "Sports"
+    assert at.selectbox(key="f_mode").value == "Multiplayer"
+    assert at.slider(key="days").value == 30
+    assert at.button_group(key="units").value == "Players"
+    assert at.button_group(key="axis").value == "Calendar date"
+    if len(games) > 1:
+        assert at.button_group(key="layout").value == "Side by side"
+    assert bool(at.get("plotly_chart")) == bool(games)
 
 
 def test_no_games_selected():

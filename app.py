@@ -811,13 +811,22 @@ names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
 colors = {}   # set once the games are picked (see assign_colors)
 stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
+FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
+state = st.session_state
 
 if tab_story.open:
     # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
+    # Save the dashboard values separately while its widgets are unmounted.
+    if "dashboard_state" not in state:
+        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout")
+        state["dashboard_state"] = {key: state[key] for key in keys if key in state}
     with tab_story:
         # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
         storyboard.render(types.SimpleNamespace(**globals()), data, names, stages)
     st.stop()
+
+# Write the saved values before creating the widgets so Streamlit sends them to the browser.
+state.update(state.pop("dashboard_state", {}))
 
 st.markdown(
     '<div class="op-hero">How fast do players leave after launch?</div>',
@@ -825,7 +834,6 @@ st.markdown(
 )
 
 info = load_info(INFO_PATH.stat().st_mtime_ns if INFO_PATH.is_file() else None)
-FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
 
 if len(info):
     sub = info.loc[[i for i in game_ids if i in info.index]]
@@ -880,7 +888,6 @@ shown = game_ids
 with st.sidebar:
     st.markdown('<div class="op-side">Filter games</div>', unsafe_allow_html=True)
     if len(info):
-        state = st.session_state
         for key, default in DEFAULTS.items():      # first load
             state.setdefault(key, default)
         args = filter_args(state["f_genre"], state["f_mode"], state["f_year"], state["f_price"],
@@ -939,20 +946,23 @@ with st.sidebar:
                        f"checked {len(sub) - unreviewed} of {len(sub)} games so far.")
 
 # ---- Chart controls ----
+state.setdefault("days", MAX_DAYS)
+state.setdefault("units", PCT)
+state.setdefault("axis", SINCE_RELEASE)
 with st.container(border=True):
     days_col, units_col, axis_col = st.columns([2.4, 2, 2.4], gap="large",
                                                vertical_alignment="bottom")
     with days_col:
         days = st.slider("Days after release", min_value=MIN_DAYS, max_value=MAX_DAYS,
-                         value=MAX_DAYS, step=1, key="days")
+                         step=1, key="days")
     with units_col:
         units = st.segmented_control(
-            "Values as", [PCT, PLAYERS], default=PCT, required=True, key="units", width="stretch",
+            "Values as", [PCT, PLAYERS], required=True, key="units", width="stretch",
             help="% of peak puts games of different sizes on the same scale: "
                  "100% is the game's busiest day.")
     with axis_col:
         axis = st.segmented_control(
-            "Time axis", [SINCE_RELEASE, CALENDAR], default=SINCE_RELEASE, required=True,
+            "Time axis", [SINCE_RELEASE, CALENDAR], required=True,
             key="axis", width="stretch",
             format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
 
@@ -1000,8 +1010,9 @@ with st.container(border=True, key="chart_box"):
     if len(ids) > 1:
         toggle_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
         with toggle_col:
+            state.setdefault("layout", "One chart")
             layout = st.segmented_control("Layout", ["One chart", "Side by side"],
-                                          default="One chart", required=True, key="layout",
+                                          required=True, key="layout",
                                           label_visibility="collapsed")
         with info_col.popover("Info", icon=":material/info:", type="tertiary",
                               help="What do the stages mean?"):
