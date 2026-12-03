@@ -18,6 +18,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 import math
+from textwrap import wrap
 import types
 
 import numpy as np
@@ -492,7 +493,8 @@ def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> 
 
 
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
-             axis: str, show_daily: bool, legend: bool, **where) -> None:
+             axis: str, show_daily: bool, legend: bool, legend_name: str | None = None,
+             **where) -> None:
     raw, smooth = ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
@@ -503,7 +505,7 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
             text=text, hovertemplate="%{text}<extra></extra>", showlegend=False,
         ), **where)
     fig.add_trace(go.Scatter(
-        x=x, y=game[smooth], mode="lines", name=name, connectgaps=False,
+        x=x, y=game[smooth], mode="lines", name=legend_name or name, connectgaps=False,
         line=dict(color=color, width=2.5), text=text,
         # With the daily line shown (one game per chart), a soft fill under the
         # average, like Steam's own player-count graphs.
@@ -575,17 +577,20 @@ REFERENCE_LINE = dict(width=1.5, dash="dot")
 REFERENCE_OPACITY = .55     # see-through, so it never hides the text in the bars
 
 
-def strip_left_margin(ids: list[int], names: dict) -> int:
-    """Left margin (px) that fits the longest game name in the stage bars; the
-    line chart above uses the same margin so both share one days axis."""
+def strip_left_margin(ids: list[int], names: dict, labels: dict[int, list[str]] | None = None) -> int:
+    """Reserve space for the stage labels and keep the two days axes aligned."""
+    if labels is not None:
+        longest_line = max(len(line) for i in ids for line in labels[i])
+        return max(72, 7 * longest_line + 24)  # room for the stage icon and axis title
     return int(min(290, 7 * max(len(names[i]) for i in ids) + 44))
 
 
 def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, colors: dict,
-                days: int, left: int) -> go.Figure:
+                days: int, left: int, labels: dict[int, list[str]] | None = None) -> go.Figure:
     """One bar per game on the days axis: ↗ growth, ↘ falloff, then where it ends up."""
     fig = go.Figure()
-    for appid in reversed(ids):          # first game on top
+    ticktext = []
+    for pos, appid in enumerate(reversed(ids)):   # first game on top
         s, name, color = stages[appid], names[appid], colors[appid]
         end = s["last_day"] + 1
         end_label = f"≈ {compact(s['settled'])} · {vs_launch_text(s['end_vs_launch'])}"
@@ -613,12 +618,13 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                                       f"{settled_text(s)}")
             segments.append((rest_start, end, end_label if end - rest_start >= 40 else "", .25,
                              f"Days {s['tail_start']}–{s['last_day']}: {settled_text(s)}"))
-        label = f"{name}  {SHAPE_ICON[s['shape']]}"
+        label = "<br>".join(map(escape, labels[appid])) if labels is not None else name
+        ticktext.append(f"{label}  {SHAPE_ICON[s['shape']]}")
         for x0, x1, text, alpha, hover in segments:
             if x1 <= x0:
                 continue
             fig.add_trace(go.Bar(
-                x=[x1 - x0], base=[x0], y=[label], orientation="h",
+                x=[x1 - x0], base=[x0], y=[pos], orientation="h",
                 marker=dict(color=color, opacity=alpha, line_width=0),
                 text=[text], textposition="inside", insidetextanchor="middle",
                 textfont=dict(size=13, color="#FFFFFF" if alpha > .5 else INK),
@@ -638,11 +644,12 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
         fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1.3, y1=bar_top,
                       line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
                       opacity=REFERENCE_OPACITY)
-    fig.update_yaxes(range=[-.5, rows - .5])
+    fig.update_yaxes(range=[-.5, rows - .5], tickvals=list(range(rows)), ticktext=ticktext)
     base_layout(fig, STRIP_ROW * len(ids) + 58)
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
-    fig.update_yaxes(showgrid=False, automargin=False, tickfont=dict(color=INK, size=14))
+    fig.update_yaxes(showgrid=False, zeroline=False, automargin=False,
+                     tickfont=dict(color=INK, size=12 if labels is not None else 14))
     fig.update_xaxes(showgrid=False, showline=True, linecolor=GRID, zeroline=False,
                      tickfont=dict(color=MUTED, size=13), range=x_range(data, ids, SINCE_RELEASE, days),
                      title=SINCE_RELEASE)
@@ -650,17 +657,20 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
 
 
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
-                units: str, axis: str, days: int, left: int | None = None) -> go.Figure:
+                units: str, axis: str, days: int, left: int | None = None,
+                labels: dict[int, list[str]] | None = None) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
     the shared left margin `left`."""
     single = len(ids) == 1
     strip = left is not None
+    legend = not single and not strip
     fig = go.Figure()
     for appid in ids:
+        legend_name = "<br>".join(map(escape, labels[appid])) if legend and labels else None
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
-                 units, axis, show_daily=single, legend=not single and not strip)
+                 units, axis, show_daily=single, legend=legend, legend_name=legend_name)
     if single:
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
                         units, axis, days, labels=True)
@@ -709,7 +719,8 @@ def headline_text(s: dict) -> tuple[str, str]:
 
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
-                    names: dict, units: str, axis: str, days: int) -> go.Figure:
+                    names: dict, units: str, axis: str, days: int,
+                    labels: dict[int, list[str]] | None = None) -> go.Figure:
     """One panel per game. No fixed height: it stretches to the window like the
     line chart (see the chart box on the page)."""
     ncols = 2
@@ -717,8 +728,11 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
     titles = []
     for i in ids:
         text, color = headline_text(stages[i])
-        titles.append(f"<b>{escape(names[i])}</b>"
-                      + (f"   <span style='color:{color}'>{escape(text)}</span>" if text else ""))
+        lines = labels[i] if labels is not None else [names[i]]
+        title = "<br>".join(map(escape, lines))
+        separator = "<br>" if len(lines) > 1 else "   "
+        titles.append(f"<b>{title}</b>"
+                      + (f"{separator}<span style='color:{color}'>{escape(text)}</span>" if text else ""))
     fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=titles,
                         vertical_spacing=.14 if nrows > 1 else .1, horizontal_spacing=.07)
     for i, appid in enumerate(ids):
@@ -736,11 +750,12 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         if axis == SINCE_RELEASE and r == nrows - 1:
             fig.update_xaxes(title=SINCE_RELEASE, **where)
     base_layout(fig, None)
-    fig.update_layout(margin=dict(l=10, r=10, t=44, b=10))
+    extra_title_height = 22 * max(title.count("<br>") for title in titles)
+    fig.update_layout(margin=dict(l=10, r=10, t=44 + extra_title_height, b=10))
     # Titles left-aligned over each panel, at the same size as the rest of the page.
     for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
         suffix = "" if i == 0 else str(i + 1)
-        ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left",
+        ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left", align="left",
                    font=dict(size=17, color=HEADING, family=FONT))
     return fig
 
@@ -972,6 +987,10 @@ if not ids:
     st.stop()
 
 ids = [i for i in game_ids if i in ids]  # keep a stable order
+comparison_labels = (
+    {i: wrap(names[i], width=22, max_lines=2, placeholder="…") for i in ids}
+    if len(ids) > 1 else None
+)
 slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
 st.session_state["color_slots"] = slots
 colors = {appid: PALETTE[k] for appid, k in slots.items()}
@@ -1019,12 +1038,15 @@ with st.container(border=True, key="chart_box"):
             st.markdown(DEFINITIONS)
     config = {"displaylogo": False, "responsive": True}
     if layout == "One chart":
-        left = strip_left_margin(ids, names) if strip else None
-        st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left),
+        left = strip_left_margin(ids, names, comparison_labels) if strip else None
+        st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left,
+                                    labels=comparison_labels),
                         width="stretch", config=config, key="trend")
         if strip:
-            st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left),
+            st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left,
+                                        labels=comparison_labels),
                             width="stretch", config=config, key="strip")
     else:
-        st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days),
+        st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days,
+                                        labels=comparison_labels),
                         width="stretch", config=config, key="trend")

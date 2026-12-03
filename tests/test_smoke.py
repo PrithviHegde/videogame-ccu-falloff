@@ -4,6 +4,7 @@ These run the real app.py against processed/launch_daily.parquet.
 They don't check that the numbers are right, only that nothing crashes
 and no red error box is shown.
 """
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -50,6 +51,36 @@ def test_comparing_all_games_both_layouts():
     assert_healthy(at)
     at.button_group(key="layout").set_value("Side by side").run()
     assert_healthy(at)
+
+
+def test_long_game_name_stays_compact_in_comparisons():
+    at = open_app()
+    at.multiselect(key="games").set_value([ALL_GAMES[0], 2623190]).run()
+    assert_healthy(at)
+    name = "The Elder Scrolls IV: Oblivion Remastered"
+    wrapped = "The Elder Scrolls IV:<br>Oblivion Remastered"
+    trend, strip = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    assert trend["layout"]["margin"]["l"] == strip["layout"]["margin"]["l"] <= 180
+    assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"]
+    assert any(label.startswith(wrapped) for label in strip["layout"]["yaxis"]["ticktext"])
+    bars = [bar for bar in strip["data"] if name in bar["hovertemplate"]]
+    assert any("Falloff:" in bar["hovertemplate"] for bar in bars)
+
+    at.button_group(key="axis").set_value("Calendar date").run()
+    assert_healthy(at)
+    calendar = json.loads(at.get("plotly_chart")[0].proto.spec)
+    trace = next(trace for trace in calendar["data"] if trace["name"] == wrapped)
+    assert trace["showlegend"] and name in trace["text"][0]
+    assert trace["line"]["color"] == bars[0]["marker"]["color"]
+
+    at.button_group(key="layout").set_value("Side by side").run()
+    assert_healthy(at)
+    panels = json.loads(at.get("plotly_chart")[0].proto.spec)
+    title = next(ann["text"] for ann in panels["layout"]["annotations"] if wrapped in ann["text"])
+    assert "</b><br><span" in title  # the falloff summary has its own line
+    assert panels["layout"]["margin"]["l"] == 10
+    assert any(shape["xref"] == "x2" for shape in panels["layout"]["shapes"])
+    assert any(name in trace["text"][0] for trace in panels["data"])
 
 
 def test_calendar_axis_players_and_short_window():
