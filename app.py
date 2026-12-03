@@ -18,7 +18,7 @@ from __future__ import annotations
 from html import escape
 from pathlib import Path
 import math
-from textwrap import wrap
+from textwrap import shorten, wrap
 import types
 
 import numpy as np
@@ -51,6 +51,9 @@ CHART_TOP_SEVERAL = 442    # ... without them (several games)
 CHART_MIN_HEIGHT = 300     # the chart never gets shorter than this
 CHART_HEIGHT = 350       # one game (px); with several, the line chart is shorter and
 STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
+PANEL_MIN_HEIGHT = 300   # minimum chart height per row of small multiples
+GAME_LABEL_WIDTH = 22
+PANEL_NAMES = {72850: "Skyrim", 2623190: "Oblivion Remastered"}
 TAIL_DAYS = 30           # the settled level is the average of the last 30 days
 LAUNCH_WEEK = 7          # "launch week" = days 0-6
 LATE_PEAK_DAY = 14       # a 7-day-average top on or after this day counts as growth first
@@ -720,21 +723,28 @@ def headline_text(s: dict) -> tuple[str, str]:
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
                     names: dict, units: str, axis: str, days: int,
-                    labels: dict[int, list[str]] | None = None) -> go.Figure:
+                    dashboard: bool = False) -> go.Figure:
     """One panel per game. No fixed height: it stretches to the window like the
     line chart (see the chart box on the page)."""
     ncols = 2
     nrows = math.ceil(len(ids) / ncols)
-    titles = []
-    for i in ids:
-        text, color = headline_text(stages[i])
-        lines = labels[i] if labels is not None else [names[i]]
-        title = "<br>".join(map(escape, lines))
-        separator = "<br>" if len(lines) > 1 else "   "
-        titles.append(f"<b>{title}</b>"
-                      + (f"{separator}<span style='color:{color}'>{escape(text)}</span>" if text else ""))
+    titles = None
+    if not dashboard:
+        # Data Story uses the compact, inline headings.
+        titles = []
+        for i in ids:
+            text, color = headline_text(stages[i])
+            titles.append(f"<b>{escape(names[i])}</b>"
+                          + (f"   <span style='color:{color}'>{escape(text)}</span>" if text else ""))
+        top, bottom = 44, 10
+        vertical_spacing = .14 if nrows > 1 else .1
+    else:
+        top, bottom = 60, 48
+        # Leave room for the next header and the preceding row's x tick labels.
+        min_plot_height = PANEL_MIN_HEIGHT * nrows - top - bottom
+        vertical_spacing = (top + 32) / min_plot_height if nrows > 1 else 0
     fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=titles,
-                        vertical_spacing=.14 if nrows > 1 else .1, horizontal_spacing=.07)
+                        vertical_spacing=vertical_spacing, horizontal_spacing=.07)
     for i, appid in enumerate(ids):
         r, c = divmod(i, ncols)
         where = dict(row=r + 1, col=c + 1)
@@ -749,14 +759,34 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         fig.update_xaxes(range=x_range(data, [appid], axis, days), **where)
         if axis == SINCE_RELEASE and r == nrows - 1:
             fig.update_xaxes(title=SINCE_RELEASE, **where)
+        if dashboard:
+            title = PANEL_NAMES.get(appid, names[appid])
+            compact_title = shorten(title, width=24, placeholder="…")
+            lines = wrap(title, width=13, max_lines=2, placeholder="…")
+            wrapped_title = "<br>".join(map(escape, lines))
+            summary, color = headline_text(stages[appid])
+            separator = " in " if stages[appid]["has_falloff"] else " by "
+            metric, joiner, detail = summary.partition(separator)
+            stats = (
+                f'<span style="color:{color};font-weight:600">{escape(metric)}</span>'
+                f'<span style="color:{MUTED};font-size:12px">{escape(joiner + detail)}</span>'
+            )
+            header = dict(y=1, xref=f"x{suffix} domain", yref=f"y{suffix} domain",
+                          yanchor="bottom", showarrow=False)
+            # Keep these in groups of three for the responsive styles below.
+            fig.add_annotation(**header, x=0, xanchor="left", yshift=5,
+                               text=f"<b>{escape(compact_title)}</b>", font=dict(size=18, color=HEADING))
+            fig.add_annotation(**header, x=0, xanchor="left", yshift=24, align="left",
+                               text=f"<b>{wrapped_title}</b>", font=dict(size=14, color=HEADING), opacity=0)
+            fig.add_annotation(**header, x=1, xanchor="right", yshift=5,
+                               text=stats, font=dict(size=14))
     base_layout(fig, None)
-    extra_title_height = 22 * max(title.count("<br>") for title in titles)
-    fig.update_layout(margin=dict(l=10, r=10, t=44 + extra_title_height, b=10))
-    # Titles left-aligned over each panel, at the same size as the rest of the page.
-    for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
-        suffix = "" if i == 0 else str(i + 1)
-        ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left", align="left",
-                   font=dict(size=17, color=HEADING, family=FONT))
+    fig.update_layout(margin=dict(l=10, r=10, t=top, b=bottom))
+    if titles is not None:
+        for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
+            suffix = "" if i == 0 else str(i + 1)
+            ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left", align="left",
+                       font=dict(size=17, color=HEADING, family=FONT))
     return fig
 
 
@@ -988,7 +1018,7 @@ if not ids:
 
 ids = [i for i in game_ids if i in ids]  # keep a stable order
 comparison_labels = (
-    {i: wrap(names[i], width=22, max_lines=2, placeholder="…") for i in ids}
+    {i: wrap(names[i], width=GAME_LABEL_WIDTH, max_lines=2, placeholder="…") for i in ids}
     if len(ids) > 1 else None
 )
 slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
@@ -1012,7 +1042,7 @@ strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
 if True:   # every view stretches to the bottom of the window
     above = (CHART_TOP_ONE_GAME if len(ids) == 1
              else CHART_TOP_SEVERAL + (STRIP_ROW * len(ids) + 58 if strip else 0))
-    least = CHART_MIN_HEIGHT if layout == "One chart" else 300 * math.ceil(len(ids) / 2)
+    least = CHART_MIN_HEIGHT if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2)
     height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
             # Doubled class names: more specific than Streamlit's own height rules.
@@ -1047,6 +1077,18 @@ with st.container(border=True, key="chart_box"):
                                         labels=comparison_labels),
                             width="stretch", config=config, key="strip")
     else:
+        # Plotly positions annotations in panel coordinates but does not wrap them
+        # to the browser width. Switch title variants using the actual chart width.
+        selector = ".st-key-chart_box .st-key-trend"
+        wide_titles = ", ".join(f'.annotation[data-index="{3 * i}"]' for i in range(len(ids)))
+        narrow_titles = ", ".join(f'.annotation[data-index="{3 * i + 1}"]' for i in range(len(ids)))
+        st.html(f"""<style>
+            {selector} {{ container-type: inline-size; }}
+            @container (max-width: 780px) {{
+                {selector} :is({wide_titles}) {{ opacity: 0 !important; }}
+                {selector} :is({narrow_titles}) {{ opacity: 1 !important; }}
+            }}
+            </style>""")
         st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days,
-                                        labels=comparison_labels),
+                                        dashboard=True),
                         width="stretch", config=config, key="trend")

@@ -73,13 +73,37 @@ def test_long_game_name_stays_compact_in_comparisons():
     assert trace["showlegend"] and name in trace["text"][0]
     assert trace["line"]["color"] == bars[0]["marker"]["color"]
 
+    at.multiselect(key="games").set_value([*ALL_GAMES[:2], 72850, 2623190]).run()
     at.button_group(key="layout").set_value("Side by side").run()
     assert_healthy(at)
     panels = json.loads(at.get("plotly_chart")[0].proto.spec)
-    title = next(ann["text"] for ann in panels["layout"]["annotations"] if wrapped in ann["text"])
-    assert "</b><br><span" in title  # the falloff summary has its own line
-    assert panels["layout"]["margin"]["l"] == 10
-    assert any(shape["xref"] == "x2" for shape in panels["layout"]["shapes"])
+    layout = panels["layout"]
+    titles = layout["annotations"][::3]
+    narrow_titles = layout["annotations"][1::3]
+    summaries = layout["annotations"][2::3]
+    assert {ann["text"] for ann in titles} == {
+        "<b>Elden Ring</b>", "<b>Cyberpunk 2077</b>",
+        "<b>Skyrim</b>", "<b>Oblivion Remastered</b>",
+    }
+    assert len(summaries) == len(narrow_titles) == len(titles) == 4
+    assert any(ann["text"] == "<b>Oblivion<br>Remastered</b>" for ann in narrow_titles)
+    for title, narrow_title, summary in zip(titles, narrow_titles, summaries):
+        for attr in ("y", "xref", "yref", "yanchor"):
+            assert title[attr] == summary[attr] == narrow_title[attr]
+        assert title["x"] == 0 and title["xanchor"] == "left"
+        assert summary["x"] == 1 and summary["xanchor"] == "right"
+        assert title["yshift"] == summary["yshift"] < narrow_title["yshift"]
+        assert narrow_title["opacity"] == 0
+    assert any("color:#f08c5c;font-weight:600" in ann["text"] and
+               "color:#8f98a0;font-size:12px" in ann["text"] and " days</span>" in ann["text"]
+               for ann in summaries)
+
+    for axis in ("x", "y"):
+        domains = [layout[f"{axis}axis{suffix}"]["domain"] for suffix in ("", "2", "3", "4")]
+        widths = [end - start for start, end in domains]
+        assert widths == pytest.approx([widths[0]] * 4)
+    assert layout["margin"]["l"] == 10
+    assert any(shape["xref"] == "x2" for shape in layout["shapes"])
     assert any(name in trace["text"][0] for trace in panels["data"])
 
 
