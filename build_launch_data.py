@@ -59,6 +59,12 @@ GAMES = {
     # shows 2012. Day 0 is the CS2 launch instead.
     730: ("Counter-Strike 2", "2023-09-27"),
     2807960: ("Battlefield 6", "2025-10-10"),
+    # Free Games Data Story
+    1599340: ("Lost Ark", "2022-02-11"),
+    2074920: ("The First Descendant", "2024-06-30"),
+    2139460: ("Once Human", "2024-07-09"),
+    2429640: ("Throne and Liberty", "2024-10-01"),
+    #3393110: ("AION 2", "2026-10-05"), Game has not been out for more than 180 Days
 }
 
 
@@ -154,8 +160,25 @@ def build() -> pd.DataFrame:
 
 if __name__ == "__main__":
     print("Included:")
-    data = build()
+    new_data = build()
+
+    if OUT_PATH.is_file():
+        existing = pd.read_parquet(OUT_PATH)
+        kept = existing[~existing["appid"].isin(new_data["appid"])]
+        data = pd.concat([kept, new_data], ignore_index=True)
+        # Preserve the GAMES dict order so the app's default game stays first
+        order = {appid: i for i, appid in enumerate(GAMES)}
+        data = (
+            data.assign(_order=data["appid"].map(order).fillna(len(order)))
+            .sort_values(["_order", "day"])
+            .drop(columns="_order")
+            .reset_index(drop=True)
+        )
+    else:
+        data = new_data
+
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     data.to_parquet(OUT_PATH, index=False)
     print(f"\nWrote {data['appid'].nunique()} games, {len(data):,} rows to "
           f"{OUT_PATH.relative_to(ROOT)} ({OUT_PATH.stat().st_size / 1024:.0f} KB)")
+
