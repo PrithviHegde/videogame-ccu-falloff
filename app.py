@@ -15,6 +15,8 @@ at the same time (concurrent players), NOT unique users or retention.
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
+from functools import partial
 from html import escape
 from pathlib import Path
 import math
@@ -87,6 +89,7 @@ PLAYERS = "Players"
 SINCE_RELEASE = "Days since release"
 CALENDAR = "Calendar date"
 AVERAGE, DAILY_PEAK = "7-day average", "Daily peak"
+COMPARISON_INK = "#e4edf5"
 
 st.markdown(
     """
@@ -145,6 +148,14 @@ st.markdown(
     .op-sale{display:inline-block;background:#4c6b22;color:#beee11;padding:1px 10px 2px;
       border-radius:2px;font-size:1.85rem}
     .op-arrow{align-self:center;color:#3d5a76;font-size:1.2rem}
+    .op-ab-hint,.op-ab-summary{margin:0 0 4px;color:#c7d5e0;font-size:.92rem;line-height:1.4}
+    .op-ab-hint strong,.op-ab-summary strong{color:#e4edf5;font-weight:600}
+    .op-ab-results{list-style:none;margin:0;padding:0;font-variant-numeric:tabular-nums}
+    .op-ab-results li{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px;
+      padding:6px 10px;border-left:3px solid var(--game-color);border-bottom:1px solid #24364a}
+    .op-ab-results li strong{flex:1 1 185px;color:#fff}
+    .op-ab-values{flex:0 1 11rem;color:#c7d5e0}
+    .op-ab-change{flex:0 1 10rem;text-align:right;color:#fff;font-weight:600;margin-left:auto}
     section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
@@ -462,6 +473,95 @@ def style_axes(fig: go.Figure, units: str, **where) -> None:
                      range=[0, 105] if units == PCT else None, **where)
 
 
+def activity_columns(units: str) -> tuple[str, str]:
+    return ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
+
+
+def compare_activity(data: pd.DataFrame, ids: list[int], axis: str,
+                     endpoints: tuple[int | date, int | date], units: str, curve: str) -> pd.DataFrame:
+    """Compare the plotted values at two exact X coordinates for each game."""
+    x_col = "date" if axis == CALENDAR else "day"
+    coordinates = [pd.Timestamp(point) for point in endpoints] if axis == CALENDAR else list(endpoints)
+    raw, smooth = activity_columns(units)
+    value_col = raw if curve == DAILY_PEAK else smooth
+    selected = data.loc[data["appid"].isin(ids) & data[x_col].isin(coordinates)]
+    values = selected.pivot(index="appid", columns=x_col, values=value_col)
+    result = values.reindex(index=ids, columns=coordinates)
+    result.columns = ["A", "B"]
+    result["Change"] = result["B"] - result["A"]
+    if units == PLAYERS:
+        result["Change (%)"] = 100 * result["Change"] / result["A"].replace(0, np.nan)
+    return result
+
+
+def dim_stage_markers(fig: go.Figure) -> None:
+    fig.update_shapes(opacity=.25, selector=lambda shape: shape.type == "line"
+                      and shape.line.dash in ("dash", "dot"))
+
+
+def add_comparison_markers(fig: go.Figure, endpoints: tuple[int | date, int | date]) -> None:
+    """Shade the visible interval and label its visible endpoints."""
+    a, b = endpoints
+    markers = [(a, "A/B")] if a == b else [(a, "A"), (b, "B")]
+    start, end = sorted(endpoints)
+    for x_axis in fig.select_xaxes():
+        if x_axis.range is None:
+            continue  # unused panel in an odd-numbered comparison
+        lower, upper = x_axis.range
+        if isinstance(a, date):
+            lower, upper = pd.Timestamp(lower).date(), pd.Timestamp(upper).date()
+        suffix = x_axis.plotly_name.removeprefix("xaxis")
+        domain = dict(xref=f"x{suffix}", yref=f"y{suffix} domain", y0=0, y1=1)
+        left, right = max(start, lower), min(end, upper)
+        if left < right:
+            fig.add_shape(**domain, type="rect", x0=left, x1=right, layer="below",
+                          fillcolor="rgba(228,237,245,.09)", line_width=0)
+        inset = (upper - lower) * .08
+        # Near an edge, keep labels inside the plot. Stagger close pairs there.
+        stagger = (lower <= start < end <= upper and end - start < inset
+                   and (start - lower < inset or upper - end < inset))
+        for point, label in markers:
+            if lower <= point <= upper:
+                fig.add_shape(
+                    **domain, type="line", x0=point, x1=point, layer="below",
+                    name=label, line=dict(color=COMPARISON_INK, width=1.2, dash="solid"), opacity=.85,
+                )
+                anchor = "right" if point == start else "left"
+                if point - lower < inset:
+                    anchor = "left"
+                elif upper - point < inset:
+                    anchor = "right"
+                fig.add_annotation(
+                    xref=domain["xref"], yref=domain["yref"], x=point, y=1, text=label,
+                    xanchor=anchor, xshift=4 if anchor == "left" else -4,
+                    yanchor="top", yshift=-21 if stagger and point == end else -4,
+                    bgcolor="rgba(22,32,45,.85)", borderpad=1, showarrow=False,
+                    font=dict(color=COMPARISON_INK, size=12, weight=600),
+                )
+
+
+def comparison_box_range(box: dict, axis: str, bounds: tuple[int | date, int | date]
+                         ) -> tuple[int | date, int | date] | None:
+    """Snap the box's X edges to whole days without reading Y or selected points."""
+    x = box.get("x")
+    if not isinstance(x, (list, tuple)) or len(x) != 2:
+        return None
+    try:
+        if axis == CALENDAR:
+            dates = [pd.Timestamp(value, unit="ms") if isinstance(value, (int, float))
+                     else pd.Timestamp(value) for value in x]
+            points = [(value + pd.Timedelta(hours=12)).date() for value in dates]
+        else:
+            points = [math.floor(float(value) + .5) for value in x]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if any(pd.isna(point) for point in points):
+        return None
+    lower, upper = bounds
+    a, b = sorted(min(upper, max(lower, point)) for point in points)
+    return a, b
+
+
 def base_layout(fig: go.Figure, height: int | None) -> None:
     fig.update_layout(
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -500,7 +600,7 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
              axis: str, show_daily: bool, legend: bool, fill_average: bool,
              legend_name: str | None = None, emphasize_daily: bool = False,
              **where) -> None:
-    raw, smooth = ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
+    raw, smooth = activity_columns(units)
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
     legend_group = name if legend and show_daily else None
@@ -799,6 +899,89 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
 
 # ------------------------------ page ------------------------------
 
+def comparison_bounds(data: pd.DataFrame, axis: str, days: int) -> tuple[int | date, int | date]:
+    if axis == CALENDAR:
+        dates = data.loc[data["day"].lt(days), "date"]
+        return dates.min().date(), dates.max().date()
+    return 0, days - 1
+
+
+def comparison_input_keys(axis: str) -> tuple[str, str]:
+    coordinate = "date" if axis == CALENDAR else "day"
+    return f"compare_{coordinate}_a", f"compare_{coordinate}_b"
+
+
+def store_comparison_selection(axis: str, bounds: tuple[int | date, int | date]) -> None:
+    """Copy the last drag into independent state before the chart redraws."""
+    state = st.session_state
+    boxes = state["trend"]["selection"]["box"]
+    if boxes:
+        endpoints = comparison_box_range(boxes[-1], axis, bounds)
+        if endpoints is not None:
+            state["comparison_ranges"][axis] = endpoints
+            state.update(dict(zip(comparison_input_keys(axis), endpoints)))
+
+
+def comparison_inputs(axis: str, days: int, bounds: tuple[int | date, int | date]
+                      ) -> tuple[int | date, int | date]:
+    """Use precise native inputs and remember their values for each time axis."""
+    lower, upper = bounds
+    offset = min(30, days - 1)
+    default_b = min(upper, lower + timedelta(days=offset)) if axis == CALENDAR else offset
+
+    state = st.session_state
+    saved = state.setdefault("comparison_ranges", {})
+    previous = saved.get(axis, (lower, default_b))
+    endpoints = []
+    for column, label, key, value in zip(st.columns(2), ("A", "B"), comparison_input_keys(axis), previous):
+        # Keep the widget value when its bounds change, clamping to the new window.
+        current = state.get(key)
+        state[key] = min(upper, max(lower, value if current is None else current))
+        if axis == CALENDAR:
+            point = column.date_input(f"{label} · Calendar date", min_value=lower, max_value=upper,
+                                      value=None, key=key)
+        else:
+            point = column.number_input(f"{label} · Day after release", min_value=lower,
+                                        max_value=upper, step=1, value=None, key=key)
+        endpoints.append(point)
+    saved[axis] = (endpoints[0], endpoints[1])
+    return saved[axis]
+
+
+def show_comparison(result: pd.DataFrame, names: dict, colors: dict,
+                    endpoints: tuple[int | date, int | date], units: str, curve: str) -> None:
+    def formatted(value, spec: str, suffix: str = "") -> str:
+        return "—" if pd.isna(value) else f"{value:{spec}}{suffix}"
+
+    a, b = (f"Day {point}" if isinstance(point, int) else point.isoformat() for point in endpoints)
+    units_note = "pp = percentage points between the two shares of peak." if units == PCT else (
+        "Percent change is relative to A."
+    )
+    summary = (f'<p class="op-ab-summary"><strong>{curve}</strong> · A = {a} · B = {b}'
+               f' · Change is B − A. {units_note}</p>')
+    precision, suffix = (".1f", "%") if units == PCT else (",.0f", "")
+    rows = []
+    for appid, row in result.iterrows():
+        a_value = formatted(row["A"], precision, suffix)
+        b_value = formatted(row["B"], precision, suffix)
+        if units == PCT:
+            change = formatted(row["Change"], "+.1f", " pp")
+        else:
+            change = formatted(row["Change"], "+,.0f", " CCU")
+            if pd.notna(row["Change"]):
+                change += f' ({formatted(row["Change (%)"], "+.1f", "%")})'
+        rows.append(f'<li style="--game-color:{colors[appid]}"><strong>{escape(names[appid])}</strong>'
+                    f'<span class="op-ab-values">A {a_value} → B {b_value}</span>'
+                    f'<span class="op-ab-change">{change}</span></li>')
+    st.html(summary + '<ul class="op-ab-results" aria-label="A–B comparison by game">'
+            + "".join(rows) + "</ul>")
+    if result.isna().any().any():
+        message = "— indicates a missing endpoint or a percentage change from zero." if units == PLAYERS else (
+            "— indicates a missing endpoint."
+        )
+        st.caption(message)
+
+
 def stage_cards(s: dict, accent: str) -> str:
     """Three cards in reading order: a heading, then a big number with its context
     on the same line. Extra detail is in each card's hover tooltip."""
@@ -870,7 +1053,7 @@ if tab_story.open:
     # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
     # Save the dashboard values separately while its widgets are unmounted.
     if "dashboard_state" not in state:
-        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout", "curve")
+        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout", "curve", "compare_ab")
         state["dashboard_state"] = {key: state[key] for key in keys if key in state}
     with tab_story:
         # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
@@ -1068,8 +1251,11 @@ if True:   # every view stretches to the bottom of the window
             "{height:100%!important}</style>")
 
 with st.container(border=True, key="chart_box"):
+    controls = st.container()
     if len(ids) > 1:
-        toggle_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
+        toggle_col, compare_col, range_col, info_col = controls.columns(
+            [5, 3, 3, 1], vertical_alignment="center", gap="small"
+        )
         with toggle_col:
             state.setdefault("layout", "One chart")
             layout = st.segmented_control("Layout", ["One chart", "Side by side"],
@@ -1078,16 +1264,23 @@ with st.container(border=True, key="chart_box"):
         with info_col.popover("Info", icon=":material/info:", type="tertiary",
                               help="What do the stages mean?"):
             st.markdown(DEFINITIONS)
+    else:
+        compare_col, range_col = controls.columns([1, 3], vertical_alignment="center", gap="small")
+    state.setdefault("compare_ab", False)
+    endpoints = None
+    if compare_col.toggle("Compare A–B", key="compare_ab"):
+        selected = data.loc[data["appid"].isin(ids)]
+        bounds = comparison_bounds(selected, axis, days)
+        with range_col.popover("Set A/B"):
+            endpoints = comparison_inputs(axis, days, bounds)
+        st.html('<p class="op-ab-hint"><strong>Drag across the player chart</strong> to select '
+                'a comparison interval. Turn off Compare A–B to zoom by dragging.</p>')
+
     config = {"displaylogo": False, "responsive": True}
     if layout == "One chart":
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
-        st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                                    labels=comparison_labels, curve=curve),
-                        width="stretch", config=config, key="trend")
-        if strip:
-            st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left,
-                                        labels=comparison_labels),
-                            width="stretch", config=config, key="strip")
+        figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
+                             labels=comparison_labels, curve=curve)
     else:
         # Plotly positions annotations in panel coordinates but does not wrap them
         # to the browser width. Switch title variants using the actual chart width.
@@ -1101,6 +1294,23 @@ with st.container(border=True, key="chart_box"):
                 {selector} :is({narrow_titles}) {{ opacity: 1 !important; }}
             }}
             </style>""")
-        st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days,
-                                        dashboard=True, curve=curve),
-                        width="stretch", config=config, key="trend")
+        figure = small_multiples(data, ids, stages, colors, names, units, axis, days,
+                                 dashboard=True, curve=curve)
+    if endpoints is not None:
+        dim_stage_markers(figure)
+        add_comparison_markers(figure, endpoints)
+        figure.update_layout(dragmode="select", selectdirection="h")
+        config["modeBarButtonsToRemove"] = ["zoom2d", "pan2d"]
+        st.plotly_chart(figure, width="stretch", config=config, key="trend",
+                        selection_mode="box", on_select=partial(store_comparison_selection, axis, bounds))
+    else:
+        st.plotly_chart(figure, width="stretch", config=config, key="trend")
+    if strip:
+        strip_figure = stage_strip(data, ids, stages, names, colors, days, left,
+                                   labels=comparison_labels)
+        if endpoints is not None:
+            dim_stage_markers(strip_figure)
+        st.plotly_chart(strip_figure, width="stretch", config=config, key="strip")
+    if endpoints is not None:
+        result = compare_activity(selected, ids, axis, endpoints, units, curve)
+        show_comparison(result, names, colors, endpoints, units, curve)
