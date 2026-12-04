@@ -39,6 +39,7 @@ export default function ({ parentElement, data, setTriggerValue }) {
     graph.style.height = data.height;
     view.emit = setTriggerValue;
     view.zoomed = data.zoomed;
+    view.clickable = data.clickable;
     const size = () => ({width: graph.clientWidth, height: graph.clientHeight});
     view.pending = view.pending.then(async Plotly => {
         if (!graph.isConnected) return Plotly;
@@ -61,6 +62,14 @@ export default function ({ parentElement, data, setTriggerValue }) {
                 view.zoomed = false;
                 view.emit("reset", true);
             };
+            // A click (no drag) on a line or the background: focus that game, or
+            // show all games again. Each carries its AppID (or "background") as
+            // customdata. Only sent for charts that set data.clickable.
+            graph.on("plotly_click", event => {
+                const point = event?.points?.[0];
+                if (view.updating || !view.clickable || point?.customdata === undefined) return;
+                view.emit("focus", point.customdata);
+            });
             // Plotly emits deselect for a double-click in horizontal selection mode.
             graph.on("plotly_deselect", reset);
             graph.on("plotly_doubleclick", reset);
@@ -84,14 +93,17 @@ export default function ({ parentElement, data, setTriggerValue }) {
 """
 
 
-def render_comparison_chart(figure, config, height, zoomed, *, on_interval, on_reset) -> None:
+def render_comparison_chart(figure, config, height, zoomed, *, on_interval, on_reset,
+                            on_focus=None) -> None:
     chart = st.components.v2.component(
         "player_activity_comparison", html='<div class="op-comparison-plot"></div>',
         js=chart_script(), isolate_styles=False,
     )
     chart(
         key="trend",
-        data={"figure": json.loads(figure.to_json()), "config": config, "height": height, "zoomed": zoomed},
+        data={"figure": json.loads(figure.to_json()), "config": config, "height": height,
+              "zoomed": zoomed, "clickable": on_focus is not None},
         on_interval_change=on_interval,
         on_reset_change=on_reset,
+        on_focus_change=on_focus or (lambda: None),
     )

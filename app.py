@@ -576,8 +576,13 @@ def compare_activity(data: pd.DataFrame, ids: list[int], axis: str,
 
 
 def dim_stage_markers(fig: go.Figure, opacity: float) -> None:
-    fig.update_shapes(opacity=opacity, selector=lambda shape: shape.type == "line"
-                      and shape.line.dash in ("dash", "dot"))
+    """Fade the dashed and dotted stage lines to `opacity`, keeping the focus
+    fading: a line already fainter than REFERENCE_OPACITY stays that much fainter."""
+    for shape in fig.layout.shapes:
+        if shape.type == "line" and shape.line.dash in ("dash", "dot"):
+            scale = (shape.opacity / REFERENCE_OPACITY
+                     if shape.opacity is not None and shape.opacity < REFERENCE_OPACITY else 1)
+            shape.opacity = opacity * scale
 
 
 def comparison_day_label(point: int | date, release_date: date | None) -> str:
@@ -640,6 +645,7 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
         uirevision="keep",
+        hoverdistance=HOVER_REACH,
     )
 
 
@@ -661,30 +667,82 @@ def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> 
     return kept
 
 
+# Focus, with several games on one chart: clicking a game's line (or its stage
+# bar) draws it bold and fades the others; clicking anywhere else shows them all.
+NORMAL = dict(width=2.5, opacity=1)
+FOCUSED = dict(width=3.5, opacity=1)
+FADED = dict(width=2, opacity=.22)
+# How close (px) the pointer must be to a line to hover or click it.
+HOVER_REACH = 12
+# Plotly reports the point nearest the pointer, not the nearest line. One point
+# per day is too sparse where a line drops steeply (neighbouring days can be 40+
+# px apart, and another game's point may be nearer), so each clickable line gets
+# invisible points every quarter day.
+HIT_STEP = .25
+_HIDDEN = dict(marker=dict(opacity=0))
+
+
+def add_hit_points(fig: go.Figure, game: pd.DataFrame, y_col: str, axis: str,
+                   text: list[str], tag: int) -> None:
+    """Invisible, clickable points along one game's line, every HIT_STEP days,
+    carrying the game's AppID. Their hover text is the nearest day's."""
+    days = game["day"].to_numpy(dtype=float)
+    y = game[y_col].to_numpy(dtype=float)
+    fine = np.arange(days[0], days[-1] + 1e-9, HIT_STEP)
+    lo = np.clip(np.searchsorted(days, fine, side="right") - 1, 0, len(days) - 1)
+    hi = np.clip(lo + 1, 0, len(days) - 1)
+    keep = ~(np.isnan(y[lo]) | np.isnan(y[hi]))           # no points across data gaps
+    fine = fine[keep]
+    fine_y = np.interp(fine, days, np.nan_to_num(y))
+    x = (fine if axis == SINCE_RELEASE
+         else game["date"].iloc[0] + pd.to_timedelta(fine - days[0], unit="D"))
+    nearest = np.clip(np.rint(fine - days[0]).astype(int), 0, len(text) - 1)
+    fig.add_trace(go.Scatter(
+        x=x, y=fine_y, mode="markers", marker=dict(size=4, opacity=0), showlegend=False,
+        customdata=[tag] * len(fine), text=[text[i] for i in nearest],
+        hovertemplate="%{text}<extra></extra>", selected=_HIDDEN, unselected=_HIDDEN,
+    ))
+
+
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
              axis: str, show_daily: bool, legend: bool, fill_average: bool,
              legend_name: str | None = None, emphasize_daily: bool = False,
-             **where) -> None:
+             look: dict | None = None, tag: int | None = None, **where) -> None:
+    """One game's lines. `emphasize_daily` swaps which of its two lines is thick.
+    With several games on one chart, `look` (width, opacity) sets the game's
+    weight for focus, and `tag` (its AppID) makes its lines clickable: a click
+    near them reports it back (see on_focus)."""
     raw, smooth = activity_columns(units)
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
     legend_group = name if legend and show_daily else None
+    look = look or NORMAL
+    front = dict(width=look["width"], opacity=look["opacity"])
+    back = dict(width=1, opacity=.35 * look["opacity"])
+    daily_look, average_look = (front, back) if emphasize_daily else (back, front)
+    # Clickable lines: hover and clicks go to the hit points instead.
+    hover = dict(hoverinfo="skip") if tag is not None else {}
     if show_daily:
         fig.add_trace(go.Scatter(
             x=x, y=game[raw], mode="lines", name=f"{name} · daily peak",
-            line=dict(color=color, width=2.5 if emphasize_daily else 1),
-            opacity=1 if emphasize_daily else .35, connectgaps=False,
+            line=dict(color=color, width=daily_look["width"]),
+            opacity=daily_look["opacity"], connectgaps=False,
             text=text, hovertemplate="%{text}<extra></extra>", showlegend=False,
-            legendgroup=legend_group,
+            legendgroup=legend_group, **hover,
         ), **where)
     fig.add_trace(go.Scatter(
         x=x, y=game[smooth], mode="lines", name=legend_name or name, connectgaps=False,
-        line=dict(color=color, width=1 if emphasize_daily else 2.5),
-        opacity=.35 if emphasize_daily else 1, text=text,
+        line=dict(color=color, width=average_look["width"]),
+        opacity=average_look["opacity"], text=text,
         # Keep the soft fill under the average for charts with one game per plot.
         fill="tozeroy" if fill_average else None, fillcolor=tint(color, .13),
         hovertemplate="%{text}<extra></extra>", showlegend=legend, legendgroup=legend_group,
+        **hover,
     ), **where)
+    if tag is not None:
+        # Along the 7-day average in both emphasis modes: the daily line stays
+        # within a few pixels of it, and the chart is otherwise the same.
+        add_hit_points(fig, game, smooth, axis, text, tag)
 
 
 def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axis: str,
@@ -758,9 +816,16 @@ def strip_left_margin(ids: list[int], names: dict, labels: dict[int, list[str]] 
     return int(min(290, 7 * max(len(names[i]) for i in ids) + 44))
 
 
+def strip_height(ids: list[int]) -> int:
+    """Height (px) of the stage bars chart."""
+    return STRIP_ROW * len(ids) + 58
+
+
 def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, colors: dict,
-                days: int, left: int, labels: dict[int, list[str]] | None = None) -> go.Figure:
-    """One bar per game on the days axis: ↗ growth, ↘ falloff, then where it ends up."""
+                days: int, left: int, labels: dict[int, list[str]] | None = None,
+                focus: int | None = None) -> go.Figure:
+    """One bar per game on the days axis: ↗ growth, ↘ falloff, then where it ends up.
+    With a game in focus, the other games' bars fade, as their lines do above."""
     fig = go.Figure()
     ticktext = []
     for pos, appid in enumerate(reversed(ids)):   # first game on top
@@ -803,7 +868,8 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                 textfont=dict(size=13, color="#FFFFFF" if alpha > .5 else INK),
                 hovertemplate=(f"<b>{escape(name)}</b> · {escape(s['shape'])}<br>"
                                f"{escape(hover)}<extra></extra>"),
-                showlegend=False, width=.78,
+                showlegend=False, width=.78, customdata=[appid],
+                opacity=FADED["opacity"] * 1.5 if faded(appid, focus) else 1,
             ))
     # Reference lines: continue each game's dotted line from the chart above
     # down to the edge of its bar segment. Rows are bottom-up in reversed(ids).
@@ -816,9 +882,9 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
         # Starts above the plot (y0 > 1) so it meets the line coming down from the chart above.
         fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1.3, y1=bar_top,
                       line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
-                      opacity=REFERENCE_OPACITY)
+                      opacity=reference_opacity(appid, focus))
     fig.update_yaxes(range=[-.5, rows - .5], tickvals=list(range(rows)), ticktext=ticktext)
-    base_layout(fig, STRIP_ROW * len(ids) + 58)
+    base_layout(fig, strip_height(ids))
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
     fig.update_yaxes(showgrid=False, zeroline=False, automargin=False,
@@ -829,28 +895,74 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
     return fig
 
 
+BACKGROUND = "background"     # customdata of the click catcher
+
+
+def add_click_catcher(fig: go.Figure, data: pd.DataFrame, ids: list[int], units: str,
+                      axis: str, days: int) -> None:
+    """One invisible bar behind the lines, covering the whole plot, so a click on
+    empty space reaches the app too (Plotly only reports clicks on points, and a
+    bar is one). Lines still win the hover and the click wherever they're near
+    the pointer. The y range is fixed here, so the bar can't stretch the axis."""
+    x0, x1 = x_range(data, ids, axis, days)
+    if units == PCT:
+        top = 105
+    else:
+        top = data.loc[data["appid"].isin(ids), "players"].max() * 1.05
+        fig.update_yaxes(range=[0, top])
+    span = x1 - x0
+    width = span.total_seconds() * 1000 if axis == CALENDAR else span   # dates: milliseconds
+    fig.add_trace(go.Bar(
+        x=[x0 + span / 2], y=[top], width=[width], base=0, customdata=[BACKGROUND],
+        marker=dict(color="rgba(0,0,0,0)", line_width=0), hoverinfo="none",
+        showlegend=False, selected=_HIDDEN, unselected=_HIDDEN,
+    ))
+    fig.data = (fig.data[-1],) + fig.data[:-1]       # behind everything else
+
+
+def faded(appid: int, focus: int | None) -> bool:
+    return focus is not None and appid != focus
+
+
+def reference_opacity(appid: int, focus: int | None) -> float:
+    return REFERENCE_OPACITY * (.35 if faded(appid, focus) else 1)
+
+
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
                 units: str, axis: str, days: int, left: int | None = None,
                 labels: dict[int, list[str]] | None = None, curve: str | None = None,
-                show_stage_labels: bool = True) -> go.Figure:
+                show_stage_labels: bool = True, focus: int | None = None,
+                clickable: bool = False) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
-    the shared left margin `left`."""
+    the shared left margin `left`.
+
+    With several games, `focus` is the game drawn bold, with the others faded.
+    `clickable` makes the lines and the background report clicks (see on_focus)."""
     single = len(ids) == 1
     strip = left is not None
     legend = not single and not strip
     fig = go.Figure()
-    for appid in ids:
+    # The focused game is drawn last, so it's on top; legendrank keeps the legend order.
+    for appid in sorted(ids, key=lambda a: a == focus):
         legend_name = "<br>".join(map(escape, labels[appid])) if legend and labels else None
+        look = FOCUSED if appid == focus else FADED if faded(appid, focus) else NORMAL
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
                  units, axis, show_daily=single or curve is not None, legend=legend,
-                 fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK)
+                 fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK,
+                 look=look, tag=appid if clickable else None)
+        for trace in fig.data:
+            if trace.legendrank is None and trace.showlegend:
+                trace.legendrank = 1000 + ids.index(appid)
     if single:
+        appid = ids[0]
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
                         units, axis, days, labels=show_stage_labels)
     base_layout(fig, None)
     style_axes(fig, units)
+    if clickable:
+        add_click_catcher(fig, data, ids, units, axis, days)
     fig.update_xaxes(range=x_range(data, ids, axis, days),
                      title=SINCE_RELEASE if axis == SINCE_RELEASE and not strip else None)
     fig.update_yaxes(title="Share of peak players" if units == PCT else "Players online at once")
@@ -873,11 +985,11 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
             # line in the stage bars below without a gap.
             fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=-.2, y1=1,
                           line=dict(color=colors[appid], **REFERENCE_LINE), layer="below",
-                          opacity=REFERENCE_OPACITY)
+                          opacity=reference_opacity(appid, focus))
             what = (f"levels off on day {day}, after losing {s['lost_pct']:.0f}% from its peak"
                     if s["has_falloff"] else f"peaks on day {day}")
             fig.add_trace(go.Scatter(
-                x=[day], y=[y], mode="markers", showlegend=False,
+                x=[day], y=[y], mode="markers", showlegend=False, customdata=[appid],
                 marker=dict(size=16, color=colors[appid], opacity=0),   # hover target only
                 hovertemplate=f"<b>{escape(names[appid])}</b><br>{escape(what)}<extra></extra>",
             ))
@@ -979,6 +1091,29 @@ def store_comparison_selection(axis: str, bounds: tuple[int | date, int | date])
     if endpoints is not None:
         state["comparison_ranges"][axis] = endpoints
         state.setdefault("comparison_zoom_axes", set()).add(axis)
+
+
+def on_focus(target) -> None:
+    """A click with several games on one chart. Lines and stage bars carry their
+    game's AppID; the background carries BACKGROUND. Clicking a game brings it
+    into focus (clicking it again undoes that); clicking anywhere else shows all."""
+    if isinstance(target, list):
+        target = target[0] if target else None
+    if target in (None, BACKGROUND) or st.session_state.get("focus") == int(target):
+        st.session_state["focus"] = None
+    else:
+        st.session_state["focus"] = int(target)
+
+
+def focus_from_chart() -> None:
+    """A click on the line chart (the comparison component's "focus" event)."""
+    on_focus((st.session_state.get("trend") or {}).get("focus"))
+
+
+def focus_from_strip() -> None:
+    """A click on the stage bars (a Plotly point selection)."""
+    points = (st.session_state.get("strip") or {}).get("selection", {}).get("points", [])
+    on_focus(points[0].get("customdata") if points else None)
 
 
 def reset_comparison_zoom(axis: str) -> None:
@@ -1345,7 +1480,7 @@ with st.container(border=True, key="chart_box"):
     # Keep the original chart minimums and account for the single-game toolbar.
     strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
     above = (CHART_TOP_ONE_GAME + 20 if len(ids) == 1
-             else CHART_TOP_SEVERAL + (STRIP_ROW * len(ids) + 58 if strip else 0))
+             else CHART_TOP_SEVERAL + (strip_height(ids) if strip else 0))
     if endpoints is not None:
         above += 94 + 26 * len(ids)
     least = CHART_MIN_HEIGHT if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2)
@@ -1361,10 +1496,15 @@ with st.container(border=True, key="chart_box"):
             "{height:100%!important}</style>")
 
     config = {"displayModeBar": False, "doubleClick": "reset", "responsive": True}
+    several = len(ids) > 1
+    if st.session_state.get("focus") not in ids or not several or layout != "One chart":
+        st.session_state["focus"] = None      # the focused game was removed
+    focus = st.session_state["focus"]
     if layout == "One chart":
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
         figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                             labels=comparison_labels, curve=curve, show_stage_labels=endpoints is None)
+                             labels=comparison_labels, curve=curve, show_stage_labels=endpoints is None,
+                             focus=focus, clickable=several)
         if len(ids) == 1:
             # Reserve the same space for ticks and titles in both time-axis modes.
             figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
@@ -1404,13 +1544,18 @@ with st.container(border=True, key="chart_box"):
         figure.update_layout(dragmode="select", selectdirection="h")
         render_comparison_chart(figure, config, height, zoomed,
                                 on_interval=partial(store_comparison_selection, axis, bounds),
-                                on_reset=partial(reset_comparison_zoom, axis))
+                                on_reset=partial(reset_comparison_zoom, axis),
+                                on_focus=focus_from_chart if several else None)
     else:
         st.plotly_chart(figure, width="stretch", config=config, key="trend")
     if strip:
         strip_figure = stage_strip(data, ids, stages, names, colors, days, left,
-                                   labels=comparison_labels)
+                                   labels=comparison_labels, focus=focus)
+        strip_figure.update_layout(dragmode=False)   # bars are for clicking, not zooming
         if endpoints is not None:
             dim_stage_markers(strip_figure, stage_opacity)
             strip_figure.update_xaxes(range=figure.layout.xaxis.range)
-        st.plotly_chart(strip_figure, width="stretch", config=config, key="strip")
+        # Clicking a bar focuses its game too. Clicks select a point (no box or
+        # lasso, so dragging still zooms).
+        st.plotly_chart(strip_figure, width="stretch", height=strip_height(ids), config=config,
+                        key="strip", on_select=focus_from_strip, selection_mode="points")

@@ -224,8 +224,8 @@ def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
     at.button_group(key="curve").set_value("Daily peak").run()
     assert_healthy(at)
     daily = chart_specs(at)
-    average_lines = [trace for trace in average[0]["data"] if trace["mode"] == "lines"]
-    daily_lines = [trace for trace in daily[0]["data"] if trace["mode"] == "lines"]
+    average_lines = [trace for trace in average[0]["data"] if trace.get("mode") == "lines"]
+    daily_lines = [trace for trace in daily[0]["data"] if trace.get("mode") == "lines"]
     assert len(average_lines) == len(daily_lines) == game_count * 2
     for peak, smooth in zip(average_lines[::2], average_lines[1::2]):
         assert peak["name"].endswith(" · daily peak")
