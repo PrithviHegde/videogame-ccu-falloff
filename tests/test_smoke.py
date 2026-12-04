@@ -180,8 +180,9 @@ def test_optional_day_comparison_preserves_chart_data_and_marks_each_panel():
     assert chart["layout"].get("dragmode") is None
     assert comparison_chart["layout"]["dragmode"] == "select"
     assert comparison_chart["layout"]["selectdirection"] == "h"
-    assert "<strong>7-day average</strong> · A = Day 5 · B = Day 12" in results
-    assert "pp = percentage points" in results
+    assert 'class="op-ab-interval">Day 5 → Day 12</h2>' in results
+    assert '<span class="op-ab-basis">7-day average</span>' in results
+    assert '<div class="op-ab-tooltip">Change is B − A. pp means percentage points.' in results
     assert all(shape["opacity"] == .25 for shape in comparison_chart["layout"]["shapes"]
                if shape.get("line", {}).get("dash") == "dot")
     shade, *markers = comparison_chart["layout"]["shapes"][len(chart["layout"]["shapes"]):]
@@ -218,7 +219,10 @@ def test_optional_day_comparison_preserves_chart_data_and_marks_each_panel():
 def test_narrow_comparison_labels_stay_inside_each_edge():
     at = open_app()
     at.button_group(key="units").set_value("Players")
-    at.button_group(key="curve").set_value("Daily peak")
+    at.button_group(key="curve").set_value("Daily peak").run()
+    original = json.loads(at.get("plotly_chart")[0].proto.spec)
+    assert any("FALLOFF" in ann["text"] for ann in original["layout"]["annotations"])
+    stage_bands = [shape for shape in original["layout"]["shapes"] if shape["type"] == "rect"]
     at.toggle(key="compare_ab").set_value(True).run()
     for a, b, anchor in [(0, 1, "left"), (178, 179, "right")]:
         at.number_input(key="compare_day_a").set_value(a)
@@ -226,12 +230,15 @@ def test_narrow_comparison_labels_stay_inside_each_edge():
         at.run()
         assert_healthy(at)
         layout = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]
-        labels = [ann for ann in layout["annotations"] if ann["text"] in ("A", "B")]
+        labels = layout["annotations"]
         assert [(ann["text"], ann["x"], ann["xanchor"]) for ann in labels] == [
             ("A", a, anchor), ("B", b, anchor),
         ]
         assert labels[0]["yshift"] > labels[1]["yshift"]
         assert all(ann["y"] == 1 and ann["yanchor"] == "top" for ann in labels)
+        assert layout["shapes"][:len(stage_bands)] == stage_bands
+    at.toggle(key="compare_ab").set_value(False).run()
+    assert json.loads(at.get("plotly_chart")[0].proto.spec) == original
 
 
 def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
@@ -248,13 +255,42 @@ def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
     assert_healthy(at)
     result = next(node.proto.body for node in at.get("html") if "<ul class=\"op-ab-results\"" in node.proto.body)
     assert "CCU (" in result and "%)" in result
-    assert "<strong>Cyberpunk 2077</strong><span class=\"op-ab-values\">A — → B —</span>" in result
-    assert "<strong>Elden Ring</strong><span class=\"op-ab-values\">A —" not in result
-    assert "<strong>Daily peak</strong> · A = 2022-02-24 · B = 2022-02-25" in result
+    assert '<strong>Cyberpunk 2077</strong><span class="op-ab-values">— → —</span>' in result
+    assert '<strong>Elden Ring</strong><span class="op-ab-values">—' not in result
+    assert 'class="op-ab-interval">2022-02-24 → 2022-02-25</h2>' in result
+    assert '<span class="op-ab-basis">Daily peak</span>' in result
     chart = json.loads(at.get("plotly_chart")[0].proto.spec)
     assert [shape["x0"] for shape in chart["layout"]["shapes"] if shape.get("name") in ("A", "B")] == [
         "2022-02-24", "2022-02-25",
     ]
+
+
+def test_comparison_summary_is_above_chart_and_previews_large_selections():
+    at = open_app()
+    at.toggle(key="compare_ab").set_value(True).run()
+    at.number_input(key="compare_day_a").set_value(85)
+    at.number_input(key="compare_day_b").set_value(105)
+    at.run()
+    assert_healthy(at)
+    nodes = list(at.main)
+    result_index = next(i for i, node in enumerate(nodes)
+                        if node.type == "html" and '<ul class="op-ab-results"' in node.proto.body)
+    assert result_index < next(i for i, node in enumerate(nodes) if node.type == "plotly_chart")
+    summary = nodes[result_index].proto.body
+    assert summary.count("<li ") == 1
+    assert 'class="op-ab-interval">Day 85 → Day 105</h2>' in summary
+    assert '</section><p class="op-ab-hint">' in summary
+
+    games = [*ALL_GAMES, 1086940, 1716740, 2623190]
+    for count in (3, 4, 8):
+        at.multiselect(key="games").set_value(games[:count]).run()
+        assert_healthy(at)
+        summary = next(node.proto.body for node in at.get("html") if '<ul class="op-ab-results"' in node.proto.body)
+        preview, _, more = summary.partition('<details class="op-ab-more">')
+        assert preview.count("<li ") == 3
+        assert more.count("<li ") == count - 3
+        if count > 3:
+            assert f"<summary>Show {count - 3} more result" in more
 
 
 @pytest.mark.parametrize("games", [[], ALL_GAMES[1:2], ALL_GAMES[1:3]])

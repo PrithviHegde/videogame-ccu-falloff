@@ -90,6 +90,7 @@ SINCE_RELEASE = "Days since release"
 CALENDAR = "Calendar date"
 AVERAGE, DAILY_PEAK = "7-day average", "Daily peak"
 COMPARISON_INK = "#e4edf5"
+COMPARISON_PREVIEW_ROWS = 3
 
 st.markdown(
     """
@@ -99,6 +100,11 @@ st.markdown(
     [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
     .block-container{max-width:1200px;padding-top:1.4rem;padding-bottom:1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
+    .block-container:has(.op-hero){
+      --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
+      --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24)
+    }
+    .block-container:has(.op-hero) > [data-testid="stVerticalBlock"]{gap:.65rem}
     h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
     div[data-testid="stVerticalBlockBorderWrapper"]{
       background:#16202d;border:1px solid rgba(255,255,255,.06)!important;
@@ -117,8 +123,9 @@ st.markdown(
       letter-spacing:.06em;text-transform:uppercase;color:#ffffff;line-height:1}
     .op-word span{color:#1a9fff;margin-left:.3em}
     [data-testid="stMarkdownContainer"]:has(> .op-mast){margin-bottom:0!important}
-    .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:3rem;font-weight:700;
-      color:#ffffff;line-height:1.05;letter-spacing:.005em;margin:-10px 0 0}
+    .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;
+      font-size:clamp(1.875rem,1.125rem + 2.65vw,3rem);font-weight:700;
+      color:#ffffff;line-height:1.08;letter-spacing:.005em;margin:-.5rem 0 0;text-wrap:balance}
     [data-testid="stMarkdownContainer"]:has(> .op-hero){margin-bottom:0!important}
     .op-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:2.1rem;color:#ffffff;
       font-weight:700;letter-spacing:.005em;line-height:1.15}
@@ -129,33 +136,86 @@ st.markdown(
     .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
     .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
+    .st-key-chart_controls,.st-key-chart_box,.op-card{
+      background:var(--op-panel-bg);border:1px solid var(--op-panel-border);
+      border-radius:var(--op-panel-radius);padding:var(--op-panel-padding);box-shadow:var(--op-panel-shadow)
+    }
+    .st-key-chart_controls{container:chart-controls / inline-size}
+    .st-key-chart_controls [data-testid="stHorizontalBlock"]{
+      gap:clamp(.75rem,1.5vw,1.5rem)
+    }
+    @container chart-controls (max-width:60rem){
+      .st-key-chart_controls [data-testid="stButtonGroup"] button{
+        min-width:0;padding-inline:.35rem;font-size:.9rem
+      }
+      .st-key-chart_controls [data-testid="stButtonGroup"] button p{font-size:inherit}
+    }
+    @container chart-controls (max-width:32rem){
+      .st-key-chart_controls [data-testid="stHorizontalBlock"]{
+        display:grid;grid-template-columns:minmax(0,1fr) minmax(8.5rem,1fr);gap:.5rem .75rem
+      }
+      .st-key-chart_controls [data-testid="stColumn"]{width:auto;min-width:0}
+      .st-key-chart_controls [data-testid="stColumn"]:last-child{grid-column:1 / -1}
+    }
+    @container chart-controls (max-width:24rem){
+      .st-key-chart_controls [data-testid="stWidgetLabel"] p{font-size:.92rem!important}
+      .st-key-chart_controls .st-key-units button{padding-inline:.3rem;font-size:.85rem}
+    }
+    .st-key-chart_toolbar [data-testid="stHorizontalBlock"]{flex-wrap:wrap;gap:.4rem .9rem}
+    .st-key-chart_toolbar [data-testid="stColumn"]{flex:0 0 auto;width:auto;min-width:0}
+    .st-key-chart_toolbar [data-testid="stColumn"]:last-child{margin-inline-start:auto}
     .st-key-chart_box .st-key-strip{margin-top:-.75rem}
-    .op-stages{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin:0}
+    .op-stages{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
+      gap:10px;align-items:stretch;margin:0}
     /* Streamlit pulls markdown up by -1rem at the bottom, which made the cards
        overlap the chart box below; cancel it for the cards row only. */
-    [data-testid="stMarkdownContainer"]:has(> .op-stages){margin-bottom:0!important}
-    .op-card{flex:1 1 200px;background:#16202d;border:1px solid rgba(255,255,255,.06);
-      border-top:3px solid var(--accent);border-radius:4px;padding:10px 16px 12px}
+    [data-testid="stMarkdownContainer"]:has(> .op-stages){
+      margin-bottom:0!important;container:stage-cards / inline-size
+    }
+    .op-card{border-top:2px solid var(--accent);min-width:0;padding-block:10px 12px}
     .op-head{display:flex;align-items:center;gap:8px;font-size:.92rem;font-weight:700;color:#a7b3bf;
       text-transform:uppercase;letter-spacing:.06em}
     .op-num{display:inline-flex;align-items:center;justify-content:center;width:21px;height:21px;
       border-radius:3px;background:var(--accent);color:#0b141d;font-size:.8rem;font-weight:800;
       letter-spacing:0}
-    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 10px;margin-top:8px}
-    .op-big{font-size:2.05rem;font-weight:800;color:#ffffff;letter-spacing:-.02em;line-height:1.1}
-    .op-unit{font-size:1.08rem;color:#a7b3bf;font-weight:500}
+    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .5rem;margin-top:.4rem}
+    .op-big{font-size:clamp(1.55rem,1.25rem + .7vw,2rem);font-weight:800;
+      color:#ffffff;letter-spacing:-.02em;line-height:1.1}
+    .op-unit{font-size:1rem;color:#a7b3bf;font-weight:500;line-height:1.3}
     /* Falloff shown like a Steam discount badge. */
     .op-sale{display:inline-block;background:#4c6b22;color:#beee11;padding:1px 10px 2px;
-      border-radius:2px;font-size:1.85rem}
+      border-radius:2px;font-size:.9em}
     .op-arrow{align-self:center;color:#3d5a76;font-size:1.2rem}
-    .op-ab-hint,.op-ab-summary{margin:0 0 4px;color:#c7d5e0;font-size:.92rem;line-height:1.4}
-    .op-ab-hint strong,.op-ab-summary strong{color:#e4edf5;font-weight:600}
-    .op-ab-results{list-style:none;margin:0;padding:0;font-variant-numeric:tabular-nums}
-    .op-ab-results li{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px;
-      padding:6px 10px;border-left:3px solid var(--game-color);border-bottom:1px solid #24364a}
-    .op-ab-results li strong{flex:1 1 185px;color:#fff}
-    .op-ab-values{flex:0 1 11rem;color:#c7d5e0}
-    .op-ab-change{flex:0 1 10rem;text-align:right;color:#fff;font-weight:600;margin-left:auto}
+    .op-ab-panel{container:comparison-results / inline-size;background:#192635;
+      border:1px solid var(--op-panel-border);border-radius:6px;padding:6px 10px}
+    .op-ab-header{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;margin-bottom:4px}
+    .op-ab-interval{margin:0;padding:0;font-size:1rem;line-height:1.3}
+    .op-ab-context{display:flex;align-items:center;gap:6px;margin-inline-start:auto;
+      color:#a7b3bf;font-size:.82rem}
+    .op-ab-help{position:relative}
+    .op-ab-help summary{display:grid;place-items:center;list-style:none;width:20px;height:20px;
+      border:1px solid #53687d;border-radius:50%;color:#c7d5e0;cursor:pointer}
+    .op-ab-help summary::-webkit-details-marker{display:none}
+    .op-ab-tooltip{position:absolute;z-index:2;inset-inline-end:0;top:calc(100% + 4px);
+      width:min(16rem,70vw);padding:7px 9px;background:#16202d;border:1px solid #53687d;
+      border-radius:6px;box-shadow:var(--op-panel-shadow);color:#c7d5e0;line-height:1.4}
+    .op-ab-hint{margin:5px 0 0;color:#a7b3bf;font-size:.82rem;line-height:1.3}
+    .op-ab-panel .op-ab-results{list-style:none;margin:0;padding:0;font-size:.9rem;line-height:1.35;
+      font-variant-numeric:tabular-nums}
+    .op-ab-results li{display:grid;grid-template-columns:minmax(0,1fr) 12rem 12rem;
+      align-items:baseline;gap:2px 12px;
+      padding:3px 8px;border-left:3px solid var(--game-color);border-bottom:1px solid #24364a}
+    .op-ab-results li strong{color:#e4edf5;overflow-wrap:anywhere}
+    .op-ab-values{color:#b9c8d6}
+    .op-ab-change{text-align:right;color:#fff;font-weight:700}
+    @container comparison-results (max-width:32rem){
+      .op-ab-results li{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .op-ab-results li strong{grid-column:1 / -1}
+    }
+    .op-ab-more summary{width:fit-content;padding-block:3px;color:#c7d5e0;cursor:pointer;font-size:.87rem}
+    .op-ab-help summary:focus-visible,.op-ab-more summary:focus-visible{
+      outline:2px solid #1a9fff;outline-offset:2px
+    }
     section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
@@ -171,7 +231,12 @@ st.markdown(
     [data-testid="stTabs"] [role="tab"]:first-child{padding-left:0}
     [data-testid="stTabs"] [role="tab"][aria-selected="true"],
     [data-testid="stTabs"] [role="tab"][aria-selected="true"] *{color:#ffffff}
-    @media (max-width:640px){.op-arrow{display:none}}
+    @container stage-cards (max-width:34rem){
+      .op-stages{grid-template-columns:minmax(0,1fr);gap:.4rem}
+      .op-arrow{display:none}
+      .op-card{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:center;gap:.5rem}
+      .op-value{justify-content:flex-end;text-align:right;margin-top:0}
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -766,7 +831,8 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
 
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
                 units: str, axis: str, days: int, left: int | None = None,
-                labels: dict[int, list[str]] | None = None, curve: str | None = None) -> go.Figure:
+                labels: dict[int, list[str]] | None = None, curve: str | None = None,
+                show_stage_labels: bool = True) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
@@ -782,7 +848,7 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
                  fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK)
     if single:
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
-                        units, axis, days, labels=True)
+                        units, axis, days, labels=show_stage_labels)
     base_layout(fig, None)
     style_axes(fig, units)
     fig.update_xaxes(range=x_range(data, ids, axis, days),
@@ -954,11 +1020,17 @@ def show_comparison(result: pd.DataFrame, names: dict, colors: dict,
         return "—" if pd.isna(value) else f"{value:{spec}}{suffix}"
 
     a, b = (f"Day {point}" if isinstance(point, int) else point.isoformat() for point in endpoints)
-    units_note = "pp = percentage points between the two shares of peak." if units == PCT else (
-        "Percent change is relative to A."
-    )
-    summary = (f'<p class="op-ab-summary"><strong>{curve}</strong> · A = {a} · B = {b}'
-               f' · Change is B − A. {units_note}</p>')
+    if units == PCT:
+        explanation = "pp means percentage points. A dash indicates a missing endpoint."
+    else:
+        explanation = ("Percent change is relative to A. "
+                       "A dash indicates a missing endpoint or a percentage change from zero.")
+    header = ('<div class="op-ab-header">'
+              f'<h2 id="op-ab-interval" class="op-ab-interval">{a} → {b}</h2>'
+              f'<div class="op-ab-context"><span class="op-ab-basis">{curve}</span>'
+              '<details class="op-ab-help"><summary aria-label="How the comparison is calculated">?</summary>'
+              f'<div class="op-ab-tooltip">Change is B − A. {explanation}</div>'
+              '</details></div></div>')
     precision, suffix = (".1f", "%") if units == PCT else (",.0f", "")
     rows = []
     for appid, row in result.iterrows():
@@ -971,15 +1043,24 @@ def show_comparison(result: pd.DataFrame, names: dict, colors: dict,
             if pd.notna(row["Change"]):
                 change += f' ({formatted(row["Change (%)"], "+.1f", "%")})'
         rows.append(f'<li style="--game-color:{colors[appid]}"><strong>{escape(names[appid])}</strong>'
-                    f'<span class="op-ab-values">A {a_value} → B {b_value}</span>'
+                    f'<span class="op-ab-values">{a_value} → {b_value}</span>'
                     f'<span class="op-ab-change">{change}</span></li>')
-    st.html(summary + '<ul class="op-ab-results" aria-label="A–B comparison by game">'
-            + "".join(rows) + "</ul>")
-    if result.isna().any().any():
-        message = "— indicates a missing endpoint or a percentage change from zero." if units == PLAYERS else (
-            "— indicates a missing endpoint."
-        )
-        st.caption(message)
+    preview = ('<ul class="op-ab-results" aria-label="A–B comparison by game">'
+               + "".join(rows[:COMPARISON_PREVIEW_ROWS]) + "</ul>")
+    remaining = rows[COMPARISON_PREVIEW_ROWS:]
+    more = ""
+    if remaining:
+        noun = "result" if len(remaining) == 1 else "results"
+        more = (f'<details class="op-ab-more"><summary>Show {len(remaining)} more {noun}</summary>'
+                '<ul class="op-ab-results" aria-label="Additional game results">'
+                + "".join(remaining) + "</ul></details>")
+    st.html(f'<section class="op-ab-panel" aria-labelledby="op-ab-interval">{header}{preview}{more}</section>'
+            '<p class="op-ab-hint">Drag to compare · Turn off to zoom</p>')
+
+
+def curve_control() -> str:
+    return st.segmented_control("Emphasize", [AVERAGE, DAILY_PEAK], required=True, key="curve",
+                                label_visibility="collapsed")
 
 
 def stage_cards(s: dict, accent: str) -> str:
@@ -1185,9 +1266,9 @@ state.setdefault("days", MAX_DAYS)
 state.setdefault("units", PCT)
 state.setdefault("axis", SINCE_RELEASE)
 state.setdefault("curve", AVERAGE)
-with st.container(border=True):
-    days_col, units_col, axis_col, curve_col = st.columns(
-        [2.4, 2, 2.4, 2.6], gap="medium", vertical_alignment="bottom"
+with st.container(border=True, key="chart_controls"):
+    days_col, units_col, axis_col = st.columns(
+        [2.4, 2, 2.4], gap="medium", vertical_alignment="top"
     )
     with days_col:
         days = st.slider("Days after release", min_value=MIN_DAYS, max_value=MAX_DAYS,
@@ -1202,11 +1283,10 @@ with st.container(border=True):
             "Time axis", [SINCE_RELEASE, CALENDAR], required=True,
             key="axis", width="stretch",
             format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
-    with curve_col:
-        curve = st.segmented_control("Emphasize", [AVERAGE, DAILY_PEAK], required=True,
-                                     key="curve", width="stretch")
 
 if not ids:
+    with st.container(key="chart_toolbar"):
+        curve_control()
     st.info("Pick a game in the sidebar to start." if shown
             else "No games match these filters. Remove one, or click “Clear all filters”.")
     st.stop()
@@ -1221,27 +1301,51 @@ st.session_state["color_slots"] = slots
 colors = {appid: PALETTE[k] for appid, k in slots.items()}
 
 if len(ids) == 1:
-    cards_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
-    cards_col.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
-    with info_col.popover("Info", icon=":material/info:", type="tertiary",
-                          help="What do these numbers mean?"):
-        st.markdown(DEFINITIONS)
+    st.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
 
-# The line chart reaches down to the bottom of the window, whatever its size: its
-# height is the window height minus what sits above and below it (title, controls,
-# the stage cards for one game, the stage bars for several), with a minimum so it
-# never gets cramped. Plotly fills that space ("responsive" also refits it when the
-# window is resized).
-layout = st.session_state.get("layout", "One chart") if len(ids) > 1 else "One chart"
-strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
-if True:   # every view stretches to the bottom of the window
-    above = (CHART_TOP_ONE_GAME if len(ids) == 1
+with st.container(border=True, key="chart_box"):
+    controls = st.container(key="chart_toolbar")
+    layout = "One chart"
+    if len(ids) > 1:
+        toggle_col, curve_col, compare_col, range_col, info_col = controls.columns(
+            5, vertical_alignment="center", gap="small"
+        )
+        with toggle_col:
+            state.setdefault("layout", "One chart")
+            layout = st.segmented_control("Layout", ["One chart", "Side by side"],
+                                          required=True, key="layout",
+                                          label_visibility="collapsed")
+    else:
+        curve_col, compare_col, range_col, info_col = controls.columns(
+            4, vertical_alignment="center", gap="small"
+        )
+    with curve_col:
+        curve = curve_control()
+    with info_col.popover("Info", icon=":material/info:", type="tertiary",
+                          help="What do the stages mean?"):
+        st.markdown(DEFINITIONS)
+    state.setdefault("compare_ab", False)
+    endpoints = None
+    if compare_col.toggle("Compare A–B", key="compare_ab"):
+        selected = data.loc[data["appid"].isin(ids)]
+        bounds = comparison_bounds(selected, axis, days)
+        with range_col.popover("Set A/B"):
+            endpoints = comparison_inputs(axis, days, bounds)
+        result = compare_activity(selected, ids, axis, endpoints, units, curve)
+        show_comparison(result, names, colors, endpoints, units, curve)
+
+    # Keep the original chart minimums and account for the single-game toolbar.
+    strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
+    above = (CHART_TOP_ONE_GAME + 20 if len(ids) == 1
              else CHART_TOP_SEVERAL + (STRIP_ROW * len(ids) + 58 if strip else 0))
+    if endpoints is not None:
+        above += 68 + 26 * min(len(ids), COMPARISON_PREVIEW_ROWS)
+        if len(ids) > COMPARISON_PREVIEW_ROWS:
+            above += 24
     least = CHART_MIN_HEIGHT if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2)
     height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
-            # Doubled class names: more specific than Streamlit's own height rules.
-            # Streamlit gives the chart a fixed "flex: 0 0 450px" slot; replace its size.
+            # Doubled class names override Streamlit's fixed 450px chart slot.
             f".st-key-chart_box .st-key-trend.st-key-trend{{flex:0 0 {height}!important;"
             f"height:{height}!important}}"
             ".st-key-chart_box .st-key-trend .stFullScreenFrame.stFullScreenFrame,"
@@ -1250,37 +1354,11 @@ if True:   # every view stretches to the bottom of the window
             ".st-key-chart_box .st-key-trend .plot-container.plot-container"
             "{height:100%!important}</style>")
 
-with st.container(border=True, key="chart_box"):
-    controls = st.container()
-    if len(ids) > 1:
-        toggle_col, compare_col, range_col, info_col = controls.columns(
-            [5, 3, 3, 1], vertical_alignment="center", gap="small"
-        )
-        with toggle_col:
-            state.setdefault("layout", "One chart")
-            layout = st.segmented_control("Layout", ["One chart", "Side by side"],
-                                          required=True, key="layout",
-                                          label_visibility="collapsed")
-        with info_col.popover("Info", icon=":material/info:", type="tertiary",
-                              help="What do the stages mean?"):
-            st.markdown(DEFINITIONS)
-    else:
-        compare_col, range_col = controls.columns([1, 3], vertical_alignment="center", gap="small")
-    state.setdefault("compare_ab", False)
-    endpoints = None
-    if compare_col.toggle("Compare A–B", key="compare_ab"):
-        selected = data.loc[data["appid"].isin(ids)]
-        bounds = comparison_bounds(selected, axis, days)
-        with range_col.popover("Set A/B"):
-            endpoints = comparison_inputs(axis, days, bounds)
-        st.html('<p class="op-ab-hint"><strong>Drag across the player chart</strong> to select '
-                'a comparison interval. Turn off Compare A–B to zoom by dragging.</p>')
-
     config = {"displaylogo": False, "responsive": True}
     if layout == "One chart":
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
         figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                             labels=comparison_labels, curve=curve)
+                             labels=comparison_labels, curve=curve, show_stage_labels=endpoints is None)
     else:
         # Plotly positions annotations in panel coordinates but does not wrap them
         # to the browser width. Switch title variants using the actual chart width.
@@ -1311,6 +1389,3 @@ with st.container(border=True, key="chart_box"):
         if endpoints is not None:
             dim_stage_markers(strip_figure)
         st.plotly_chart(strip_figure, width="stretch", config=config, key="strip")
-    if endpoints is not None:
-        result = compare_activity(selected, ids, axis, endpoints, units, curve)
-        show_comparison(result, names, colors, endpoints, units, curve)
