@@ -4,6 +4,7 @@ Each test builds a few rows where the right answer is obvious, then checks
 that the function returns it.
 """
 import importlib.util
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -338,3 +339,74 @@ def test_assign_colors_keeps_slots_when_games_change(app):
 
 def test_tint(app):
     assert app.tint("#1a9fff", .13) == "rgba(26,159,255,0.13)"
+
+
+@pytest.fixture
+def comparison_data():
+    return pd.DataFrame({
+        "appid": [1, 1, 2, 2, 3, 3],
+        "date": pd.to_datetime(["2025-01-01", "2025-01-02", "2025-02-01", "2025-02-02",
+                                "2025-01-01", "2025-01-02"]),
+        "day": [0, 1] * 3,
+        "players": [200, 80, np.nan, 50, 0, 25],
+        "smooth": [150, 90, 70, 60, 10, 15],
+        "pct": [100, 40, np.nan, 100, 0, 100],
+        "smooth_pct": [75, 45, 140, 120, 40, 60],
+    })
+
+
+@pytest.mark.parametrize(("units", "curve", "expected"), [
+    ("% of peak", "Daily peak", [100, 40, -60]),
+    ("% of peak", "7-day average", [75, 45, -30]),
+    ("Players", "Daily peak", [200, 80, -120, -60]),
+    ("Players", "7-day average", [150, 90, -60, -40]),
+])
+def test_comparison_uses_the_plotted_units_and_series(app, comparison_data, units, curve, expected):
+    result = app.compare_activity(comparison_data, [3, 1, 2], app.SINCE_RELEASE, (0, 1), units, curve)
+    assert result.index.tolist() == [3, 1, 2]
+    assert result.loc[1].tolist() == expected
+
+
+def test_player_comparison_keeps_missing_values_and_handles_zero_baseline(app, comparison_data):
+    result = app.compare_activity(comparison_data, [2, 3], app.SINCE_RELEASE, (0, 1),
+                                  app.PLAYERS, app.DAILY_PEAK)
+    assert result.loc[2, "B"] == 50
+    assert result.loc[2, ["A", "Change", "Change (%)"]].isna().all()
+    assert result.loc[3, "Change"] == 25
+    assert pd.isna(result.loc[3, "Change (%)"])
+
+
+def test_calendar_comparison_matches_exact_dates_even_when_reversed(app, comparison_data):
+    endpoints = (date(2025, 1, 2), date(2025, 1, 1))
+    result = app.compare_activity(comparison_data, [1, 2], app.CALENDAR, endpoints,
+                                  app.PLAYERS, app.DAILY_PEAK)
+    assert result.loc[1].tolist() == [80, 200, 120, 150]
+    assert result.loc[2].isna().all()
+
+
+def test_comparison_with_identical_endpoints(app, comparison_data):
+    result = app.compare_activity(comparison_data, [1, 2, 3], app.SINCE_RELEASE, (0, 0),
+                                  app.PLAYERS, app.DAILY_PEAK)
+    assert result.loc[1].tolist() == [200, 200, 0, 0]
+    assert result.loc[2].isna().all()
+    assert result.loc[3, "Change"] == 0
+    assert pd.isna(result.loc[3, "Change (%)"])
+
+
+def test_horizontal_box_uses_only_x_and_clamps_to_the_visible_days(app):
+    box = {"x": [15.7, -0.8], "y": [105, 0], "xref": "x2"}
+    assert app.comparison_box_range(box, app.SINCE_RELEASE, (0, 13)) == (0, 13)
+    box["x"] = [4.6, 11.3]
+    assert app.comparison_box_range(box, app.SINCE_RELEASE, (0, 13)) == (5, 11)
+
+
+def test_horizontal_box_snaps_calendar_coordinates_to_dates(app):
+    box = {"x": ["2022-03-24 08:15:17.1975", "2022-05-18 17:25:36.3057"]}
+    assert app.comparison_box_range(box, app.CALENDAR, (date(2022, 2, 24), date(2022, 8, 22))) == (
+        date(2022, 3, 24), date(2022, 5, 19),
+    )
+
+
+@pytest.mark.parametrize("box", [{}, {"x": []}, {"x": [0]}, {"x": [2, float("nan")]}])
+def test_comparison_ignores_invalid_box_bounds(app, box):
+    assert app.comparison_box_range(box, app.SINCE_RELEASE, (0, 179)) is None

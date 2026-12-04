@@ -15,10 +15,12 @@ at the same time (concurrent players), NOT unique users or retention.
 """
 from __future__ import annotations
 
+from datetime import date, timedelta
 from functools import partial
 from html import escape
 from pathlib import Path
 import math
+from textwrap import shorten, wrap
 import types
 
 import numpy as np
@@ -27,6 +29,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
+from comparison_chart import render_comparison_chart
 import storyboard
 st.set_page_config(
     page_title="Steam Player Observatory | DATA 511",
@@ -51,6 +54,9 @@ CHART_TOP_SEVERAL = 442    # ... without them (several games)
 CHART_MIN_HEIGHT = 300     # the chart never gets shorter than this
 CHART_HEIGHT = 350       # one game (px); with several, the line chart is shorter and
 STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
+PANEL_MIN_HEIGHT = 300   # minimum chart height per row of small multiples
+GAME_LABEL_WIDTH = 22
+PANEL_NAMES = {72850: "Skyrim", 2623190: "Oblivion Remastered"}
 TAIL_DAYS = 30           # the settled level is the average of the last 30 days
 LAUNCH_WEEK = 7          # "launch week" = days 0-6
 LATE_PEAK_DAY = 14       # a 7-day-average top on or after this day counts as growth first
@@ -83,6 +89,9 @@ PCT = "% of peak"
 PLAYERS = "Players"
 SINCE_RELEASE = "Days since release"
 CALENDAR = "Calendar date"
+AVERAGE, DAILY_PEAK = "7-day average", "Daily peak"
+COMPARISON_INK = "#e4edf5"
+COMPARISON_LINE = "#8aaabd"
 
 st.markdown(
     """
@@ -92,6 +101,11 @@ st.markdown(
     [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
     .block-container{max-width:1200px;padding-top:1.4rem;padding-bottom:1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
+    .block-container:has(.op-hero){
+      --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
+      --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24)
+    }
+    .block-container:has(.op-hero) > [data-testid="stVerticalBlock"]{gap:.65rem}
     h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
     div[data-testid="stVerticalBlockBorderWrapper"]{
       background:#16202d;border:1px solid rgba(255,255,255,.06)!important;
@@ -110,8 +124,9 @@ st.markdown(
       letter-spacing:.06em;text-transform:uppercase;color:#ffffff;line-height:1}
     .op-word span{color:#1a9fff;margin-left:.3em}
     [data-testid="stMarkdownContainer"]:has(> .op-mast){margin-bottom:0!important}
-    .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:3rem;font-weight:700;
-      color:#ffffff;line-height:1.05;letter-spacing:.005em;margin:-10px 0 0}
+    .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;
+      font-size:clamp(1.875rem,1.125rem + 2.65vw,3rem);font-weight:700;
+      color:#ffffff;line-height:1.08;letter-spacing:.005em;margin:-.5rem 0 0;text-wrap:balance}
     [data-testid="stMarkdownContainer"]:has(> .op-hero){margin-bottom:0!important}
     .op-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:2.1rem;color:#ffffff;
       font-weight:700;letter-spacing:.005em;line-height:1.15}
@@ -122,25 +137,101 @@ st.markdown(
     .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
     .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
+    .st-key-chart_controls,.st-key-chart_box,.op-card{
+      background:var(--op-panel-bg);border:1px solid var(--op-panel-border);
+      border-radius:var(--op-panel-radius);padding:var(--op-panel-padding);box-shadow:var(--op-panel-shadow)
+    }
+    .st-key-chart_controls{container:chart-controls / inline-size}
+    .st-key-chart_controls [data-testid="stHorizontalBlock"]{
+      gap:clamp(.75rem,1.5vw,1.5rem)
+    }
+    .op-axis{min-width:0;margin:0;padding:0;border:0}
+    .op-axis legend{padding:0;margin-bottom:.25rem;font-size:1rem}
+    .op-axis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .op-axis-options label{
+      position:relative;display:grid;place-items:center;min-height:32px;padding:.25rem .35rem;
+      border:1px solid #2a3f55;background:#1b2838;text-align:center;font-size:.9rem
+    }
+    .op-axis-options label:first-child{border-radius:4px 0 0 4px}
+    .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
+    .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
+    .op-axis-options label:has(input:checked){
+      color:#1a9fff;border-color:#1a9fff;background:rgba(26,159,255,.1)
+    }
+    .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
+    .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
+    .op-axis-note{margin:.25rem 0 0;color:#8f98a0;font-size:.85rem;line-height:1.3}
+    @container chart-controls (max-width:60rem){
+      .st-key-chart_controls [data-testid="stButtonGroup"] button{
+        min-width:0;padding-inline:.35rem;font-size:.9rem
+      }
+      .st-key-chart_controls [data-testid="stButtonGroup"] button p{font-size:inherit}
+    }
+    @container chart-controls (max-width:32rem){
+      .st-key-chart_controls [data-testid="stHorizontalBlock"]{
+        display:grid;grid-template-columns:minmax(0,1fr) minmax(8.5rem,1fr);gap:.5rem .75rem
+      }
+      .st-key-chart_controls [data-testid="stColumn"]{width:auto;min-width:0}
+      .st-key-chart_controls [data-testid="stColumn"]:last-child{grid-column:1 / -1}
+    }
+    @container chart-controls (max-width:24rem){
+      .st-key-chart_controls [data-testid="stWidgetLabel"] p{font-size:.92rem!important}
+      .st-key-chart_controls .st-key-units button{padding-inline:.3rem;font-size:.85rem}
+    }
+    .st-key-chart_toolbar [data-testid="stHorizontalBlock"]{flex-wrap:wrap;gap:.4rem .9rem}
+    .st-key-chart_toolbar [data-testid="stColumn"]{flex:0 0 auto;width:auto;min-width:0}
+    .st-key-chart_toolbar [data-testid="stColumn"]:last-child{margin-inline-start:auto}
     .st-key-chart_box .st-key-strip{margin-top:-.75rem}
-    .op-stages{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin:0}
+    .op-stages{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
+      gap:10px;align-items:stretch;margin:0}
     /* Streamlit pulls markdown up by -1rem at the bottom, which made the cards
        overlap the chart box below; cancel it for the cards row only. */
-    [data-testid="stMarkdownContainer"]:has(> .op-stages){margin-bottom:0!important}
-    .op-card{flex:1 1 200px;background:#16202d;border:1px solid rgba(255,255,255,.06);
-      border-top:3px solid var(--accent);border-radius:4px;padding:10px 16px 12px}
+    [data-testid="stMarkdownContainer"]:has(> .op-stages){
+      margin-bottom:0!important;container:stage-cards / inline-size
+    }
+    .op-card{border-top:2px solid var(--accent);min-width:0;padding-block:10px 12px}
     .op-head{display:flex;align-items:center;gap:8px;font-size:.92rem;font-weight:700;color:#a7b3bf;
       text-transform:uppercase;letter-spacing:.06em}
     .op-num{display:inline-flex;align-items:center;justify-content:center;width:21px;height:21px;
       border-radius:3px;background:var(--accent);color:#0b141d;font-size:.8rem;font-weight:800;
       letter-spacing:0}
-    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 10px;margin-top:8px}
-    .op-big{font-size:2.05rem;font-weight:800;color:#ffffff;letter-spacing:-.02em;line-height:1.1}
-    .op-unit{font-size:1.08rem;color:#a7b3bf;font-weight:500}
+    .op-value{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 .5rem;margin-top:.4rem}
+    .op-big{font-size:clamp(1.55rem,1.25rem + .7vw,2rem);font-weight:800;
+      color:#ffffff;letter-spacing:-.02em;line-height:1.1}
+    .op-unit{font-size:1rem;color:#a7b3bf;font-weight:500;line-height:1.3}
     /* Falloff shown like a Steam discount badge. */
     .op-sale{display:inline-block;background:#4c6b22;color:#beee11;padding:1px 10px 2px;
-      border-radius:2px;font-size:1.85rem}
+      border-radius:2px;font-size:.9em}
     .op-arrow{align-self:center;color:#3d5a76;font-size:1.2rem}
+    .op-ab-panel{background:#192635;
+      border:1px solid var(--op-panel-border);border-radius:6px;padding:6px 10px}
+    .op-ab-header{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;margin-bottom:4px}
+    .op-ab-title{margin:0;padding:0;font-size:1rem;line-height:1.3}
+    .op-ab-context{display:flex;align-items:center;gap:6px;margin-inline-start:auto;
+      color:#a7b3bf;font-size:.82rem}
+    .op-ab-help{position:relative}
+    .op-ab-help summary{display:grid;place-items:center;list-style:none;width:20px;height:20px;
+      border:1px solid #53687d;border-radius:50%;color:#c7d5e0;cursor:pointer}
+    .op-ab-help summary::-webkit-details-marker{display:none}
+    .op-ab-tooltip{position:absolute;z-index:2;inset-inline-end:0;top:calc(100% + 4px);
+      width:min(16rem,70vw);padding:7px 9px;background:#16202d;border:1px solid #53687d;
+      border-radius:6px;box-shadow:var(--op-panel-shadow);color:#c7d5e0;line-height:1.4}
+    .op-ab-hint{margin:5px 0 0;color:#a7b3bf;font-size:.82rem;line-height:1.3}
+    .op-ab-table-wrap{overflow-x:auto}
+    .op-ab-results{width:100%;border-collapse:collapse;color:#b9c8d6;font-size:.87rem;
+      line-height:1.35;font-variant-numeric:tabular-nums}
+    .op-ab-results th,.op-ab-results td{
+      padding:4px clamp(.3rem,1vw,.65rem);border-bottom:1px solid #2a3f55;
+      text-align:right;white-space:nowrap
+    }
+    .op-ab-results th{font-weight:600}
+    .op-ab-results th small{display:block;color:#a7b3bf;font-size:.75rem;font-weight:400}
+    .op-ab-results th:first-child{text-align:left;white-space:normal}
+    .op-ab-results tbody th{border-left:3px solid var(--game-color);color:#e4edf5}
+    .op-ab-results .op-ab-change{color:#fff;font-weight:700}
+    .op-ab-help summary:focus-visible,.op-ab-table-wrap:focus-visible{
+      outline:2px solid #1a9fff;outline-offset:2px
+    }
     section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
@@ -156,7 +247,12 @@ st.markdown(
     [data-testid="stTabs"] [role="tab"]:first-child{padding-left:0}
     [data-testid="stTabs"] [role="tab"][aria-selected="true"],
     [data-testid="stTabs"] [role="tab"][aria-selected="true"] *{color:#ffffff}
-    @media (max-width:640px){.op-arrow{display:none}}
+    @container stage-cards (max-width:34rem){
+      .op-stages{grid-template-columns:minmax(0,1fr);gap:.4rem}
+      .op-arrow{display:none}
+      .op-card{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:center;gap:.5rem}
+      .op-value{justify-content:flex-end;text-align:right;margin-top:0}
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -458,6 +554,84 @@ def style_axes(fig: go.Figure, units: str, **where) -> None:
                      range=[0, 105] if units == PCT else None, **where)
 
 
+def activity_columns(units: str) -> tuple[str, str]:
+    return ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
+
+
+def compare_activity(data: pd.DataFrame, ids: list[int], axis: str,
+                     endpoints: tuple[int | date, int | date], units: str, curve: str) -> pd.DataFrame:
+    """Compare the plotted values at two exact X coordinates for each game."""
+    x_col = "date" if axis == CALENDAR else "day"
+    coordinates = [pd.Timestamp(point) for point in endpoints] if axis == CALENDAR else list(endpoints)
+    raw, smooth = activity_columns(units)
+    value_col = raw if curve == DAILY_PEAK else smooth
+    selected = data.loc[data["appid"].isin(ids) & data[x_col].isin(coordinates)]
+    values = selected.pivot(index="appid", columns=x_col, values=value_col)
+    result = values.reindex(index=ids, columns=coordinates)
+    result.columns = ["A", "B"]
+    result["Change"] = result["B"] - result["A"]
+    if units == PLAYERS:
+        result["Change (%)"] = 100 * result["Change"] / result["A"].replace(0, np.nan)
+    return result
+
+
+def dim_stage_markers(fig: go.Figure, opacity: float) -> None:
+    """Fade the dashed and dotted stage lines to `opacity`, keeping the focus
+    fading: a line already fainter than REFERENCE_OPACITY stays that much fainter."""
+    for shape in fig.layout.shapes:
+        if shape.type == "line" and shape.line.dash in ("dash", "dot"):
+            scale = (shape.opacity / REFERENCE_OPACITY
+                     if shape.opacity is not None and shape.opacity < REFERENCE_OPACITY else 1)
+            shape.opacity = opacity * scale
+
+
+def comparison_day_label(point: int | date, release_date: date | None) -> str:
+    day = (point - release_date).days if release_date is not None else point
+    return f"Day {day}"
+
+
+def label_comparison_zoom(fig: go.Figure, endpoints: tuple[int | date, int | date],
+                          release_date: date | None) -> None:
+    """Label the zoom edges, or mark the center of a single-day selection."""
+    points = sorted(set(endpoints))
+    for index, point in enumerate(points):
+        label = comparison_day_label(point, release_date)
+        if len(points) == 1:
+            fig.add_shape(xref="x", yref="y domain", y0=0, y1=1, type="line", x0=point, x1=point,
+                          name=label, layer="below", opacity=.8,
+                          line=dict(color=COMPARISON_LINE, width=1, dash="longdash"))
+        anchor = "left" if index == 0 and len(points) == 2 else "right"
+        fig.add_annotation(
+            xref="x", yref="y domain", x=point, y=1, text=label,
+            xanchor=anchor, xshift=4 if anchor == "left" else -4,
+            yanchor="top", yshift=-4,
+            bgcolor="rgba(22,32,45,.85)", borderpad=1, showarrow=False,
+            font=dict(color=COMPARISON_INK, size=12, weight=600),
+        )
+
+
+def comparison_box_range(box: dict, axis: str, bounds: tuple[int | date, int | date]
+                         ) -> tuple[int | date, int | date] | None:
+    """Snap the box's X edges to whole days without reading Y or selected points."""
+    x = box.get("x")
+    if not isinstance(x, (list, tuple)) or len(x) != 2:
+        return None
+    try:
+        if axis == CALENDAR:
+            dates = [pd.Timestamp(value, unit="ms") if isinstance(value, (int, float))
+                     else pd.Timestamp(value) for value in x]
+            points = [(value + pd.Timedelta(hours=12)).date() for value in dates]
+        else:
+            points = [math.floor(float(value) + .5) for value in x]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if any(pd.isna(point) for point in points):
+        return None
+    lower, upper = bounds
+    a, b = sorted(min(upper, max(lower, point)) for point in points)
+    return a, b
+
+
 def base_layout(fig: go.Figure, height: int | None) -> None:
     fig.update_layout(
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
@@ -471,8 +645,6 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
         uirevision="keep",
-        # Dragging zooms. (Streamlit switches it to panning when chart clicks are on.)
-        dragmode="zoom",
         hoverdistance=HOVER_REACH,
     )
 
@@ -502,10 +674,10 @@ FOCUSED = dict(width=3.5, opacity=1)
 FADED = dict(width=2, opacity=.22)
 # How close (px) the pointer must be to a line to hover or click it.
 HOVER_REACH = 12
-# Plotly only reports clicks on points, and it picks the point nearest the
-# pointer, not the nearest line. One point per day is too sparse where a line
-# drops steeply (neighbouring days can be 40+ px apart, and another game's point
-# may be nearer). So each clickable line gets invisible points every quarter day.
+# Plotly reports the point nearest the pointer, not the nearest line. One point
+# per day is too sparse where a line drops steeply (neighbouring days can be 40+
+# px apart, and another game's point may be nearer), so each clickable line gets
+# invisible points every quarter day.
 HIT_STEP = .25
 _HIDDEN = dict(marker=dict(opacity=0))
 
@@ -533,32 +705,43 @@ def add_hit_points(fig: go.Figure, game: pd.DataFrame, y_col: str, axis: str,
 
 
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
-             axis: str, show_daily: bool, legend: bool, look: dict | None = None,
-             tag: int | None = None, **where) -> None:
-    """One game's lines. With several games on one chart, `look` (width, opacity)
-    sets the weight of its line for focus, and `tag` (its AppID) makes the line
-    clickable: a click near it reports it back (see on_chart_click)."""
-    raw, smooth = ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
+             axis: str, show_daily: bool, legend: bool, fill_average: bool,
+             legend_name: str | None = None, emphasize_daily: bool = False,
+             look: dict | None = None, tag: int | None = None, **where) -> None:
+    """One game's lines. `emphasize_daily` swaps which of its two lines is thick.
+    With several games on one chart, `look` (width, opacity) sets the game's
+    weight for focus, and `tag` (its AppID) makes its lines clickable: a click
+    near them reports it back (see on_focus)."""
+    raw, smooth = activity_columns(units)
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
+    legend_group = name if legend and show_daily else None
+    look = look or NORMAL
+    front = dict(width=look["width"], opacity=look["opacity"])
+    back = dict(width=1, opacity=.35 * look["opacity"])
+    daily_look, average_look = (front, back) if emphasize_daily else (back, front)
+    # Clickable lines: hover and clicks go to the hit points instead.
+    hover = dict(hoverinfo="skip") if tag is not None else {}
     if show_daily:
         fig.add_trace(go.Scatter(
             x=x, y=game[raw], mode="lines", name=f"{name} · daily peak",
-            line=dict(color=color, width=1), opacity=.35, connectgaps=False,
+            line=dict(color=color, width=daily_look["width"]),
+            opacity=daily_look["opacity"], connectgaps=False,
             text=text, hovertemplate="%{text}<extra></extra>", showlegend=False,
+            legendgroup=legend_group, **hover,
         ), **where)
-    look = look or NORMAL
     fig.add_trace(go.Scatter(
-        x=x, y=game[smooth], mode="lines", name=name, connectgaps=False,
-        line=dict(color=color, width=look["width"]), opacity=look["opacity"], text=text,
-        # With the daily line shown (one game per chart), a soft fill under the
-        # average, like Steam's own player-count graphs.
-        fill="tozeroy" if show_daily else None, fillcolor=tint(color, .13),
-        hovertemplate="%{text}<extra></extra>", showlegend=legend,
-        # Clickable lines: hover and clicks go to the hit points instead.
-        **(dict(hoverinfo="skip", customdata=[tag] * len(game)) if tag is not None else {}),
+        x=x, y=game[smooth], mode="lines", name=legend_name or name, connectgaps=False,
+        line=dict(color=color, width=average_look["width"]),
+        opacity=average_look["opacity"], text=text,
+        # Keep the soft fill under the average for charts with one game per plot.
+        fill="tozeroy" if fill_average else None, fillcolor=tint(color, .13),
+        hovertemplate="%{text}<extra></extra>", showlegend=legend, legendgroup=legend_group,
+        **hover,
     ), **where)
     if tag is not None:
+        # Along the 7-day average in both emphasis modes: the daily line stays
+        # within a few pixels of it, and the chart is otherwise the same.
         add_hit_points(fig, game, smooth, axis, text, tag)
 
 
@@ -625,23 +808,27 @@ REFERENCE_LINE = dict(width=1.5, dash="dot")
 REFERENCE_OPACITY = .55     # see-through, so it never hides the text in the bars
 
 
+def strip_left_margin(ids: list[int], names: dict, labels: dict[int, list[str]] | None = None) -> int:
+    """Reserve space for the stage labels and keep the two days axes aligned."""
+    if labels is not None:
+        longest_line = max(len(line) for i in ids for line in labels[i])
+        return max(72, 7 * longest_line + 24)  # room for the stage icon and axis title
+    return int(min(290, 7 * max(len(names[i]) for i in ids) + 44))
+
+
 def strip_height(ids: list[int]) -> int:
     """Height (px) of the stage bars chart."""
     return STRIP_ROW * len(ids) + 58
 
 
-def strip_left_margin(ids: list[int], names: dict) -> int:
-    """Left margin (px) that fits the longest game name in the stage bars; the
-    line chart above uses the same margin so both share one days axis."""
-    return int(min(290, 7 * max(len(names[i]) for i in ids) + 44))
-
-
 def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, colors: dict,
-                days: int, left: int, focus: int | None = None) -> go.Figure:
+                days: int, left: int, labels: dict[int, list[str]] | None = None,
+                focus: int | None = None) -> go.Figure:
     """One bar per game on the days axis: ↗ growth, ↘ falloff, then where it ends up.
     With a game in focus, the other games' bars fade, as their lines do above."""
     fig = go.Figure()
-    for appid in reversed(ids):          # first game on top
+    ticktext = []
+    for pos, appid in enumerate(reversed(ids)):   # first game on top
         s, name, color = stages[appid], names[appid], colors[appid]
         end = s["last_day"] + 1
         end_label = f"≈ {compact(s['settled'])} · {vs_launch_text(s['end_vs_launch'])}"
@@ -669,12 +856,13 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                                       f"{settled_text(s)}")
             segments.append((rest_start, end, end_label if end - rest_start >= 40 else "", .25,
                              f"Days {s['tail_start']}–{s['last_day']}: {settled_text(s)}"))
-        label = f"{name}  {SHAPE_ICON[s['shape']]}"
+        label = "<br>".join(map(escape, labels[appid])) if labels is not None else name
+        ticktext.append(f"{label}  {SHAPE_ICON[s['shape']]}")
         for x0, x1, text, alpha, hover in segments:
             if x1 <= x0:
                 continue
             fig.add_trace(go.Bar(
-                x=[x1 - x0], base=[x0], y=[label], orientation="h",
+                x=[x1 - x0], base=[x0], y=[pos], orientation="h",
                 marker=dict(color=color, opacity=alpha, line_width=0),
                 text=[text], textposition="inside", insidetextanchor="middle",
                 textfont=dict(size=13, color="#FFFFFF" if alpha > .5 else INK),
@@ -695,11 +883,12 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
         fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1.3, y1=bar_top,
                       line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
                       opacity=reference_opacity(appid, focus))
-    fig.update_yaxes(range=[-.5, rows - .5])
+    fig.update_yaxes(range=[-.5, rows - .5], tickvals=list(range(rows)), ticktext=ticktext)
     base_layout(fig, strip_height(ids))
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
-    fig.update_yaxes(showgrid=False, automargin=False, tickfont=dict(color=INK, size=14))
+    fig.update_yaxes(showgrid=False, zeroline=False, automargin=False,
+                     tickfont=dict(color=INK, size=12 if labels is not None else 14))
     fig.update_xaxes(showgrid=False, showline=True, linecolor=GRID, zeroline=False,
                      tickfont=dict(color=MUTED, size=13), range=x_range(data, ids, SINCE_RELEASE, days),
                      title=SINCE_RELEASE)
@@ -712,10 +901,9 @@ BACKGROUND = "background"     # customdata of the click catcher
 def add_click_catcher(fig: go.Figure, data: pd.DataFrame, ids: list[int], units: str,
                       axis: str, days: int) -> None:
     """One invisible bar behind the lines, covering the whole plot, so a click on
-    empty space reaches the app too. Plotly only reports clicks on points it can
-    select (a bar can be; empty space can't). Lines still win the hover and the
-    click wherever they're near the pointer. The y range is fixed here, so the
-    bar can't stretch the axis."""
+    empty space reaches the app too (Plotly only reports clicks on points, and a
+    bar is one). Lines still win the hover and the click wherever they're near
+    the pointer. The y range is fixed here, so the bar can't stretch the axis."""
     x0, x1 = x_range(data, ids, axis, days)
     if units == PCT:
         top = 105
@@ -727,8 +915,7 @@ def add_click_catcher(fig: go.Figure, data: pd.DataFrame, ids: list[int], units:
     fig.add_trace(go.Bar(
         x=[x0 + span / 2], y=[top], width=[width], base=0, customdata=[BACKGROUND],
         marker=dict(color="rgba(0,0,0,0)", line_width=0), hoverinfo="none",
-        showlegend=False, selected=dict(marker=dict(opacity=0)),
-        unselected=dict(marker=dict(opacity=0)),
+        showlegend=False, selected=_HIDDEN, unselected=_HIDDEN,
     ))
     fig.data = (fig.data[-1],) + fig.data[:-1]       # behind everything else
 
@@ -743,32 +930,36 @@ def reference_opacity(appid: int, focus: int | None) -> float:
 
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
                 units: str, axis: str, days: int, left: int | None = None,
-                focus: int | None = None, clickable: bool = False,
-                height: int | None = None) -> go.Figure:
+                labels: dict[int, list[str]] | None = None, curve: str | None = None,
+                show_stage_labels: bool = True, focus: int | None = None,
+                clickable: bool = False) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
     the shared left margin `left`.
 
     With several games, `focus` is the game drawn bold, with the others faded.
-    `clickable` makes the lines and the background report clicks (see
-    on_chart_click)."""
+    `clickable` makes the lines and the background report clicks (see on_focus)."""
     single = len(ids) == 1
     strip = left is not None
+    legend = not single and not strip
     fig = go.Figure()
     # The focused game is drawn last, so it's on top; legendrank keeps the legend order.
-    order = sorted(ids, key=lambda a: a == focus)
-    for appid in order:
+    for appid in sorted(ids, key=lambda a: a == focus):
+        legend_name = "<br>".join(map(escape, labels[appid])) if legend and labels else None
         look = FOCUSED if appid == focus else FADED if faded(appid, focus) else NORMAL
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
-                 units, axis, show_daily=single, legend=not single and not strip,
+                 units, axis, show_daily=single or curve is not None, legend=legend,
+                 fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK,
                  look=look, tag=appid if clickable else None)
-        fig.data[-1].legendrank = 1000 + ids.index(appid)
+        for trace in fig.data:
+            if trace.legendrank is None and trace.showlegend:
+                trace.legendrank = 1000 + ids.index(appid)
     if single:
         appid = ids[0]
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
-                        units, axis, days, labels=True)
-    base_layout(fig, height)
+                        units, axis, days, labels=show_stage_labels)
+    base_layout(fig, None)
     style_axes(fig, units)
     if clickable:
         add_click_catcher(fig, data, ids, units, axis, days)
@@ -816,23 +1007,35 @@ def headline_text(s: dict) -> tuple[str, str]:
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
                     names: dict, units: str, axis: str, days: int,
-                    height: int | None = None) -> go.Figure:
-    """One panel per game, sized like the line chart (see the chart box on the page)."""
+                    dashboard: bool = False, curve: str = AVERAGE) -> go.Figure:
+    """One panel per game. No fixed height: it stretches to the window like the
+    line chart (see the chart box on the page)."""
     ncols = 2
     nrows = math.ceil(len(ids) / ncols)
-    titles = []
-    for i in ids:
-        text, color = headline_text(stages[i])
-        titles.append(f"<b>{escape(names[i])}</b>"
-                      + (f"   <span style='color:{color}'>{escape(text)}</span>" if text else ""))
+    titles = None
+    if not dashboard:
+        # Data Story uses the compact, inline headings.
+        titles = []
+        for i in ids:
+            text, color = headline_text(stages[i])
+            titles.append(f"<b>{escape(names[i])}</b>"
+                          + (f"   <span style='color:{color}'>{escape(text)}</span>" if text else ""))
+        top, bottom = 44, 10
+        vertical_spacing = .14 if nrows > 1 else .1
+    else:
+        top, bottom = 68, 48
+        # Leave room for the next header and the preceding row's x tick labels.
+        min_plot_height = PANEL_MIN_HEIGHT * nrows - top - bottom
+        vertical_spacing = 92 / min_plot_height if nrows > 1 else 0
     fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=titles,
-                        vertical_spacing=.14 if nrows > 1 else .1, horizontal_spacing=.07)
+                        vertical_spacing=vertical_spacing, horizontal_spacing=.07)
     for i, appid in enumerate(ids):
         r, c = divmod(i, ncols)
         where = dict(row=r + 1, col=c + 1)
         game = data.loc[data["appid"].eq(appid)]
         add_game(fig, game, names[appid], colors[appid], units, axis,
-                 show_daily=True, legend=False, **where)
+                 show_daily=True, legend=False, fill_average=True,
+                 emphasize_daily=curve == DAILY_PEAK, **where)
         n = r * ncols + c + 1
         suffix = "" if n == 1 else str(n)
         add_stage_bands(fig, game, stages[appid], units, axis, days, labels=False,
@@ -841,17 +1044,153 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         fig.update_xaxes(range=x_range(data, [appid], axis, days), **where)
         if axis == SINCE_RELEASE and r == nrows - 1:
             fig.update_xaxes(title=SINCE_RELEASE, **where)
-    base_layout(fig, height)
-    fig.update_layout(margin=dict(l=10, r=10, t=44, b=10))
-    # Titles left-aligned over each panel, at the same size as the rest of the page.
-    for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
-        suffix = "" if i == 0 else str(i + 1)
-        ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left",
-                   font=dict(size=17, color=HEADING, family=FONT))
+        if dashboard:
+            title = PANEL_NAMES.get(appid, names[appid])
+            compact_title = shorten(title, width=24, placeholder="…")
+            lines = wrap(title, width=13, max_lines=2, placeholder="…")
+            wrapped_title = "<br>".join(map(escape, lines))
+            summary, color = headline_text(stages[appid])
+            separator = " in " if stages[appid]["has_falloff"] else " by "
+            metric, joiner, detail = summary.partition(separator)
+            stats = (
+                f'<span style="color:{color};font-weight:600">{escape(metric)}</span>'
+                f'<span style="color:{MUTED};font-size:13px">{escape(joiner + detail)}</span>'
+            )
+            header = dict(y=1, xref=f"x{suffix} domain", yref=f"y{suffix} domain",
+                          yanchor="bottom", showarrow=False)
+            # Keep these in groups of three for the responsive styles below.
+            fig.add_annotation(**header, x=0, xanchor="left", yshift=5,
+                               text=f"<b>{escape(compact_title)}</b>", font=dict(size=20, color=HEADING))
+            fig.add_annotation(**header, x=0, xanchor="left", yshift=24, align="left",
+                               text=f"<b>{wrapped_title}</b>", font=dict(size=16, color=HEADING), opacity=0)
+            fig.add_annotation(**header, x=1, xanchor="right", yshift=5,
+                               text=stats, font=dict(size=16))
+    base_layout(fig, None)
+    fig.update_layout(margin=dict(l=10, r=10, t=top, b=bottom))
+    if titles is not None:
+        for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
+            suffix = "" if i == 0 else str(i + 1)
+            ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left", align="left",
+                       font=dict(size=17, color=HEADING, family=FONT))
     return fig
 
 
 # ------------------------------ page ------------------------------
+
+def comparison_bounds(data: pd.DataFrame, axis: str, days: int) -> tuple[int | date, int | date]:
+    if axis == CALENDAR:
+        dates = data.loc[data["day"].lt(days), "date"]
+        return dates.min().date(), dates.max().date()
+    return 0, days - 1
+
+
+def store_comparison_selection(axis: str, bounds: tuple[int | date, int | date]) -> None:
+    """Update the comparison and zoom only for a new drag event."""
+    state = st.session_state
+    endpoints = comparison_box_range({"x": state["trend"]["interval"]}, axis, bounds)
+    if endpoints is not None:
+        state["comparison_ranges"][axis] = endpoints
+        state.setdefault("comparison_zoom_axes", set()).add(axis)
+
+
+def on_focus(target) -> None:
+    """A click with several games on one chart. Lines and stage bars carry their
+    game's AppID; the background carries BACKGROUND. Clicking a game brings it
+    into focus (clicking it again undoes that); clicking anywhere else shows all."""
+    if isinstance(target, list):
+        target = target[0] if target else None
+    if target in (None, BACKGROUND) or st.session_state.get("focus") == int(target):
+        st.session_state["focus"] = None
+    else:
+        st.session_state["focus"] = int(target)
+
+
+def focus_from_chart() -> None:
+    """A click on the line chart (the comparison component's "focus" event)."""
+    on_focus((st.session_state.get("trend") or {}).get("focus"))
+
+
+def focus_from_strip() -> None:
+    """A click on the stage bars (a Plotly point selection)."""
+    points = (st.session_state.get("strip") or {}).get("selection", {}).get("points", [])
+    on_focus(points[0].get("customdata") if points else None)
+
+
+def reset_comparison_zoom(axis: str) -> None:
+    st.session_state["comparison_zoom_axes"].discard(axis)
+
+
+def zoom_comparison(figure: go.Figure, endpoints: tuple[int | date, int | date]) -> None:
+    """Use the table's exact endpoints, with a one-day view for a single point."""
+    a, b = sorted(endpoints)
+    if a == b:
+        if isinstance(a, date):
+            a = b = pd.Timestamp(a)
+            padding = pd.Timedelta(hours=12)
+        else:
+            padding = .5
+        a, b = a - padding, b + padding
+    figure.update_xaxes(range=[a, b])
+
+
+def comparison_range(axis: str, days: int, bounds: tuple[int | date, int | date]
+                     ) -> tuple[int | date, int | date]:
+    """Keep each axis's interval within the current chart window."""
+    lower, upper = bounds
+    offset = min(30, days - 1)
+    default_b = min(upper, lower + timedelta(days=offset)) if axis == CALENDAR else offset
+
+    saved = st.session_state.setdefault("comparison_ranges", {})
+    a, b = saved.get(axis, (lower, default_b))
+    saved[axis] = (min(upper, max(lower, a)), min(upper, max(lower, b)))
+    return saved[axis]
+
+
+def show_comparison(result: pd.DataFrame, names: dict, colors: dict,
+                    endpoints: tuple[int | date, int | date], units: str, curve: str,
+                    release_date: date | None) -> None:
+    def formatted(value, spec: str, suffix: str = "") -> str:
+        return "—" if pd.isna(value) else f"{value:{spec}}".replace("-", "−") + suffix
+
+    labels = [comparison_day_label(point, release_date) for point in endpoints]
+    if release_date is not None:
+        labels = [f"{label}<small>{point.isoformat()}</small>" for label, point in zip(labels, endpoints)]
+    if units == PCT:
+        explanation = "pp means percentage points. A dash indicates a missing endpoint."
+    else:
+        explanation = ("Percent change is relative to A. "
+                       "A dash indicates a missing endpoint or a percentage change from zero.")
+    header = ('<div class="op-ab-header">'
+              '<h2 id="op-ab-title" class="op-ab-title">Player Activity Comparison</h2>'
+              f'<div class="op-ab-context"><span class="op-ab-basis">{curve}</span>'
+              '<details class="op-ab-help"><summary aria-label="How the comparison is calculated">?</summary>'
+              f'<div class="op-ab-tooltip">Change is B − A. {explanation}</div>'
+              '</details></div></div>')
+    precision, suffix = (".1f", "%") if units == PCT else (",.0f", "")
+    rows = []
+    for appid, row in result.iterrows():
+        a_value = formatted(row["A"], precision, suffix)
+        b_value = formatted(row["B"], precision, suffix)
+        if units == PCT:
+            change = formatted(row["Change"], "+.1f", " pp")
+        else:
+            change = formatted(row["Change"], "+,.0f", " CCU")
+            if pd.notna(row["Change"]):
+                change += f' ({formatted(row["Change (%)"], "+.1f", "%")})'
+        rows.append(f'<tr style="--game-color:{colors[appid]}"><th scope="row">{escape(names[appid])}</th>'
+                    f'<td>{a_value}</td><td>{b_value}</td><td class="op-ab-change">{change}</td></tr>')
+    headings = "".join(f'<th scope="col">{text}</th>' for text in ("Game name", *labels, "Change"))
+    st.html(f'<section class="op-ab-panel" aria-labelledby="op-ab-title">{header}'
+            '<div class="op-ab-table-wrap" role="region" aria-label="Comparison results" tabindex="0">'
+            f'<table class="op-ab-results"><thead><tr>{headings}</tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div></section>'
+            '<p class="op-ab-hint">Drag to compare and zoom · Double-click to reset.</p>')
+
+
+def curve_control() -> str:
+    return st.segmented_control("Emphasize", [AVERAGE, DAILY_PEAK], required=True, key="curve",
+                                label_visibility="collapsed")
+
 
 def stage_cards(s: dict, accent: str) -> str:
     """Three cards in reading order: a heading, then a big number with its context
@@ -917,13 +1256,22 @@ names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
 colors = {}   # set once the games are picked (see assign_colors)
 stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
+FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
+state = st.session_state
 
 if tab_story.open:
     # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
+    # Save the dashboard values separately while its widgets are unmounted.
+    if "dashboard_state" not in state:
+        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout", "curve")
+        state["dashboard_state"] = {key: state[key] for key in keys if key in state}
     with tab_story:
         # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
         storyboard.render(types.SimpleNamespace(**globals()), data, names, stages)
     st.stop()
+
+# Write the saved values before creating the widgets so Streamlit sends them to the browser.
+state.update(state.pop("dashboard_state", {}))
 
 st.markdown(
     '<div class="op-hero">How fast do players leave after launch?</div>',
@@ -931,7 +1279,6 @@ st.markdown(
 )
 
 info = load_info(INFO_PATH.stat().st_mtime_ns if INFO_PATH.is_file() else None)
-FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
 
 if len(info):
     sub = info.loc[[i for i in game_ids if i in info.index]]
@@ -955,53 +1302,6 @@ def remove_chip() -> None:
     if key:
         st.session_state[key] = DEFAULTS[key]
     st.session_state["chips"] = None
-
-
-# Reports the browser window's height to the app (and again, after a pause, when
-# the window is resized), so charts can be given an exact height in pixels.
-_VIEWPORT = st.components.v2.component(
-    "op_viewport",
-    js="""
-export default function ({ data, setStateValue }) {
-  let sent = data && data.height;
-  const send = () => {
-    const h = window.innerHeight;
-    if (h !== sent) { sent = h; setStateValue("height", h); }
-  };
-  // Runs again on every rerun: replace the previous listener, don't stack them.
-  if (window.__opViewportResize) window.removeEventListener("resize", window.__opViewportResize);
-  let timer;
-  window.__opViewportResize = () => { clearTimeout(timer); timer = setTimeout(send, 250); };
-  window.addEventListener("resize", window.__opViewportResize);
-  send();
-  return () => { clearTimeout(timer); window.removeEventListener("resize", window.__opViewportResize); };
-}
-""",
-)
-
-
-def viewport_height() -> int | None:
-    """The browser window's height in pixels; None until the browser reports it."""
-    st.html("<style>.st-key-viewport{display:none}</style>")
-    known = (st.session_state.get("viewport") or {}).get("height")
-    _VIEWPORT(key="viewport", data={"height": known}, on_height_change=lambda: None)
-    return int(known) if known else None
-
-
-def on_chart_click(key: str) -> None:
-    """A click on the line chart or the stage bars, with several games. Lines and
-    bars carry their game's AppID as customdata. Clicking a game brings it into
-    focus (clicking it again undoes it); clicking anywhere else shows all games."""
-    points = (st.session_state.get(key) or {}).get("selection", {}).get("points", [])
-    target = points[0].get("customdata") if points else None
-    if isinstance(target, list):
-        target = target[0] if target else None
-    # Streamlit redraws the chart as a new one after each change, so clicking
-    # empty space arrives as a click on the invisible background bar.
-    if target in (None, BACKGROUND) or st.session_state.get("focus") == int(target):
-        st.session_state["focus"] = None
-    else:
-        st.session_state["focus"] = int(target)
 
 
 def mark(label: str, changed: bool) -> str:
@@ -1033,7 +1333,6 @@ shown = game_ids
 with st.sidebar:
     st.markdown('<div class="op-side">Filter games</div>', unsafe_allow_html=True)
     if len(info):
-        state = st.session_state
         for key, default in DEFAULTS.items():      # first load
             state.setdefault(key, default)
         args = filter_args(state["f_genre"], state["f_mode"], state["f_year"], state["f_price"],
@@ -1092,61 +1391,102 @@ with st.sidebar:
                        f"checked {len(sub) - unreviewed} of {len(sub)} games so far.")
 
 # ---- Chart controls ----
-with st.container(border=True):
-    days_col, units_col, axis_col = st.columns([2.4, 2, 2.4], gap="large",
-                                               vertical_alignment="bottom")
+state.setdefault("days", MAX_DAYS)
+state.setdefault("units", PCT)
+state.setdefault("curve", AVERAGE)
+calendar_available = len(ids) == 1
+# Send the saved choice to the browser when the single-game widget remounts.
+axis = state.get("axis", SINCE_RELEASE) if calendar_available else SINCE_RELEASE
+state["axis"] = axis
+with st.container(border=True, key="chart_controls"):
+    days_col, units_col, axis_col = st.columns(
+        [2.4, 2, 2.4], gap="medium", vertical_alignment="top"
+    )
     with days_col:
         days = st.slider("Days after release", min_value=MIN_DAYS, max_value=MAX_DAYS,
-                         value=MAX_DAYS, step=1, key="days")
+                         step=1, key="days")
     with units_col:
         units = st.segmented_control(
-            "Values as", [PCT, PLAYERS], default=PCT, required=True, key="units", width="stretch",
+            "Values as", [PCT, PLAYERS], required=True, key="units", width="stretch",
             help="% of peak puts games of different sizes on the same scale: "
                  "100% is the game's busiest day.")
     with axis_col:
-        axis = st.segmented_control(
-            "Time axis", [SINCE_RELEASE, CALENDAR], default=SINCE_RELEASE, required=True,
-            key="axis", width="stretch",
-            format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
+        if calendar_available:
+            axis = st.segmented_control(
+                "Time axis", [SINCE_RELEASE, CALENDAR], required=True, key="axis", width="stretch",
+                format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
+        else:
+            # Streamlit can only disable the entire group, so use native radios here.
+            st.html("""
+                <fieldset class="op-axis" aria-describedby="op-axis-note">
+                  <legend>Time axis</legend>
+                  <div class="op-axis-options">
+                    <label><input type="radio" name="time-axis" checked>Since release</label>
+                    <label><input type="radio" name="time-axis" disabled>Calendar</label>
+                  </div>
+                  <p class="op-axis-note" id="op-axis-note">Calendar date is available with one game selected.</p>
+                </fieldset>
+                """)
 
 if not ids:
+    with st.container(key="chart_toolbar"):
+        curve_control()
     st.info("Pick a game in the sidebar to start." if shown
             else "No games match these filters. Remove one, or click “Clear all filters”.")
     st.stop()
 
 ids = [i for i in game_ids if i in ids]  # keep a stable order
+comparison_labels = (
+    {i: wrap(names[i], width=GAME_LABEL_WIDTH, max_lines=2, placeholder="…") for i in ids}
+    if len(ids) > 1 else None
+)
 slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
 st.session_state["color_slots"] = slots
 colors = {appid: PALETTE[k] for appid, k in slots.items()}
 
 if len(ids) == 1:
-    cards_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
-    cards_col.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
-    with info_col.popover("Info", icon=":material/info:", type="tertiary",
-                          help="What do these numbers mean?"):
-        st.markdown(DEFINITIONS)
+    st.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
 
-# The line chart reaches down to the bottom of the window, whatever its size: its
-# height is the window height minus what sits above and below it (title, controls,
-# the stage cards for one game, the stage bars for several), with a minimum so it
-# never gets cramped. When the window is resized, the browser reports the new
-# height and the page reruns (see viewport_height).
-layout = st.session_state.get("layout", "One chart") if len(ids) > 1 else "One chart"
-strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
-above = (CHART_TOP_ONE_GAME if len(ids) == 1
-         else CHART_TOP_SEVERAL + (strip_height(ids) if strip else 0))
-least = CHART_MIN_HEIGHT if layout == "One chart" else 300 * math.ceil(len(ids) / 2)
-# The chart gets its height in pixels, worked out from the window height. Given
-# only CSS, Streamlit draws every new chart at Plotly's default 450 px for one
-# frame before resizing it, which flickers on each click. Until the browser has
-# reported the window height (the very first run), CSS stretches it instead.
-window_height = viewport_height()
-chart_height = max(least, window_height - above) if window_height else None
-if chart_height is None:
+with st.container(border=True, key="chart_box"):
+    controls = st.container(key="chart_toolbar")
+    layout = "One chart"
+    if len(ids) > 1:
+        toggle_col, curve_col, info_col = controls.columns(
+            3, vertical_alignment="center", gap="small"
+        )
+        with toggle_col:
+            state.setdefault("layout", "One chart")
+            layout = st.segmented_control("Layout", ["One chart", "Side by side"],
+                                          required=True, key="layout",
+                                          label_visibility="collapsed")
+    else:
+        curve_col, info_col = controls.columns(
+            2, vertical_alignment="center", gap="small"
+        )
+    with curve_col:
+        curve = curve_control()
+    with info_col.popover("Info", icon=":material/info:", type="tertiary",
+                          help="What do the stages mean?"):
+        st.markdown(DEFINITIONS)
+    endpoints = None
+    if layout == "One chart":
+        selected = data.loc[data["appid"].isin(ids)]
+        bounds = comparison_bounds(selected, axis, days)
+        endpoints = comparison_range(axis, days, bounds)
+        result = compare_activity(selected, ids, axis, endpoints, units, curve)
+        release_date = selected.loc[selected["day"].eq(0), "date"].min().date() if axis == CALENDAR else None
+        show_comparison(result, names, colors, endpoints, units, curve, release_date)
+
+    # Keep the original chart minimums and account for the single-game toolbar.
+    strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
+    above = (CHART_TOP_ONE_GAME + 20 if len(ids) == 1
+             else CHART_TOP_SEVERAL + (strip_height(ids) if strip else 0))
+    if endpoints is not None:
+        above += 94 + 26 * len(ids)
+    least = CHART_MIN_HEIGHT if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2)
     height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
-            # Doubled class names: more specific than Streamlit's own height rules.
-            # Streamlit gives the chart a fixed "flex: 0 0 450px" slot; replace its size.
+            # Doubled class names override Streamlit's fixed 450px chart slot.
             f".st-key-chart_box .st-key-trend.st-key-trend{{flex:0 0 {height}!important;"
             f"height:{height}!important}}"
             ".st-key-chart_box .st-key-trend .stFullScreenFrame.stFullScreenFrame,"
@@ -1155,41 +1495,67 @@ if chart_height is None:
             ".st-key-chart_box .st-key-trend .plot-container.plot-container"
             "{height:100%!important}</style>")
 
-with st.container(border=True, key="chart_box"):
-    if len(ids) > 1:
-        toggle_col, info_col = st.columns([11, 1], vertical_alignment="center", gap="small")
-        with toggle_col:
-            layout = st.segmented_control("Layout", ["One chart", "Side by side"],
-                                          default="One chart", required=True, key="layout",
-                                          label_visibility="collapsed")
-        with info_col.popover("Info", icon=":material/info:", type="tertiary",
-                              help="What do the stages mean?"):
-            st.markdown(DEFINITIONS)
-    # No toolbar (camera, pan, zoom buttons): drag to zoom, double-click to zoom
-    # back out. Double-click only undoes a zoom: Plotly's default also re-fits the
-    # chart's size, which jolts the stretched chart.
-    config = {"displayModeBar": False, "responsive": True, "doubleClick": "reset"}
+    config = {"displayModeBar": False, "doubleClick": "reset", "responsive": True}
+    several = len(ids) > 1
+    if st.session_state.get("focus") not in ids or not several or layout != "One chart":
+        st.session_state["focus"] = None      # the focused game was removed
+    focus = st.session_state["focus"]
     if layout == "One chart":
-        left = strip_left_margin(ids, names) if strip else None
-        several = len(ids) > 1
-        if st.session_state.get("focus") not in ids or not several:
-            st.session_state["focus"] = None      # the focused game was removed
-        focus = st.session_state["focus"]
-        # With several games, clicks bring a game into focus. Clicks select a point
-        # (no box or lasso, so dragging still zooms).
-        def clicks(key):
-            return (dict(on_select=partial(on_chart_click, key), selection_mode="points")
-                    if several else {})
-        st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                                    focus=focus, clickable=several, height=chart_height),
-                        width="stretch", height=chart_height or "stretch", config=config,
-                        key="trend", **clicks("trend"))
-        if strip:
-            st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left, focus),
-                            width="stretch", height=strip_height(ids), config=config,
-                            key="strip", **clicks("strip"))
+        left = strip_left_margin(ids, names, comparison_labels) if strip else None
+        figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
+                             labels=comparison_labels, curve=curve, show_stage_labels=endpoints is None,
+                             focus=focus, clickable=several)
+        if len(ids) == 1:
+            # Reserve the same space for ticks and titles in both time-axis modes.
+            figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
+            figure.update_xaxes(title_text=axis, title_standoff=12, automargin=False, tickangle=0)
+            figure.update_yaxes(title_standoff=12, automargin=False)
+            if axis == CALENDAR:
+                # Keep date ticks on one line so they don't move the title.
+                figure.update_xaxes(tickformatstops=[
+                    dict(dtickrange=["M1", None], value="%b %Y"),
+                    dict(dtickrange=[86_400_000, "M1"], value="%b %-d, %Y"),
+                ])
     else:
-        st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days,
-                                        height=chart_height),
-                        width="stretch", height=chart_height or "content", config=config,
-                        key="trend")
+        # Plotly positions annotations in panel coordinates but does not wrap them
+        # to the browser width. Switch title variants using the actual chart width.
+        selector = ".st-key-chart_box .st-key-trend"
+        wide_titles = ", ".join(f'.annotation[data-index="{3 * i}"]' for i in range(len(ids)))
+        narrow_titles = ", ".join(f'.annotation[data-index="{3 * i + 1}"]' for i in range(len(ids)))
+        st.html(f"""<style>
+            {selector} {{ container-type: inline-size; }}
+            @container (max-width: 780px) {{
+                {selector} :is({wide_titles}) {{ opacity: 0 !important; }}
+                {selector} :is({narrow_titles}) {{ opacity: 1 !important; }}
+            }}
+            </style>""")
+        figure = small_multiples(data, ids, stages, colors, names, units, axis, days,
+                                 dashboard=True, curve=curve)
+    # Override the shared chart styling here so Data Story keeps its own grid.
+    figure.update_xaxes(showgrid=False)
+    figure.update_yaxes(showgrid=True, gridcolor="rgba(143,152,160,.15)", gridwidth=.5)
+    if endpoints is not None:
+        zoomed = axis in state.get("comparison_zoom_axes", ())
+        stage_opacity = .12 if zoomed else .25
+        dim_stage_markers(figure, stage_opacity)
+        if zoomed:
+            zoom_comparison(figure, endpoints)
+            label_comparison_zoom(figure, endpoints, release_date)
+        figure.update_layout(dragmode="select", selectdirection="h")
+        render_comparison_chart(figure, config, height, zoomed,
+                                on_interval=partial(store_comparison_selection, axis, bounds),
+                                on_reset=partial(reset_comparison_zoom, axis),
+                                on_focus=focus_from_chart if several else None)
+    else:
+        st.plotly_chart(figure, width="stretch", config=config, key="trend")
+    if strip:
+        strip_figure = stage_strip(data, ids, stages, names, colors, days, left,
+                                   labels=comparison_labels, focus=focus)
+        strip_figure.update_layout(dragmode=False)   # bars are for clicking, not zooming
+        if endpoints is not None:
+            dim_stage_markers(strip_figure, stage_opacity)
+            strip_figure.update_xaxes(range=figure.layout.xaxis.range)
+        # Clicking a bar focuses its game too. Clicks select a point (no box or
+        # lasso, so dragging still zooms).
+        st.plotly_chart(strip_figure, width="stretch", height=strip_height(ids), config=config,
+                        key="strip", on_select=focus_from_strip, selection_mode="points")
