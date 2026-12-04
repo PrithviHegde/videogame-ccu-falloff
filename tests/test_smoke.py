@@ -250,7 +250,8 @@ def test_day_comparison_defaults_to_one_chart_and_resumes_after_layout_switch():
     assert not at.number_input and not at.date_input
     original = chart_specs(at)[0]
     assert original["layout"]["dragmode"] == "select"
-    assert [ann["text"] for ann in original["layout"]["annotations"]] == ["Day 0", "Day 30"]
+    assert not original["layout"].get("annotations")
+    assert all(not shape.get("name", "").startswith("Day ") for shape in original["layout"]["shapes"])
 
     drag_comparison(at, 4.9, 12.1)
     assert_healthy(at)
@@ -265,10 +266,9 @@ def test_day_comparison_defaults_to_one_chart_and_resumes_after_layout_switch():
         assert f'<th scope="col">{heading}</th>' in results
     assert '<span class="op-ab-basis">7-day average</span>' in results
     assert "pp means percentage points" in results
-    markers = [shape for shape in layout["shapes"] if shape.get("name", "").startswith("Day ")]
-    assert [(shape["x0"], shape["name"]) for shape in markers] == [(5, "Day 5"), (12, "Day 12")]
+    assert [(ann["x"], ann["text"]) for ann in layout["annotations"]] == [(5, "Day 5"), (12, "Day 12")]
+    assert all(not shape.get("name", "").startswith("Day ") for shape in layout["shapes"])
     assert all(shape["layer"] == "below" and shape["type"] == "line" for shape in layout["shapes"])
-    assert all(shape["line"] == {"color": "#8aaabd", "dash": "longdash", "width": 1} for shape in markers)
     assert results.index("--game-color:#1a9fff") < results.index("--game-color:#e76624")
 
     at.run()
@@ -294,6 +294,9 @@ def test_day_comparison_defaults_to_one_chart_and_resumes_after_layout_switch():
     layout = chart_specs(at)[0]["layout"]
     assert layout["xaxis"]["range"] == [4.5, 5.5]
     assert [ann["text"] for ann in layout["annotations"]] == ["Day 5"]
+    marker = next(shape for shape in layout["shapes"] if shape.get("name") == "Day 5")
+    assert marker["x0"] == marker["x1"] == 5
+    assert marker["line"] == {"color": "#8aaabd", "dash": "longdash", "width": 1}
     results = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
     assert results.count('<td class="op-ab-change">+0.0 pp</td>') == 2
 
@@ -305,22 +308,19 @@ def test_narrow_comparison_labels_stay_inside_each_edge():
     original = chart_specs(at)[0]
     stage_bands = [shape for shape in original["layout"]["shapes"] if shape["type"] == "rect"]
     assert stage_bands
-    for a, b, anchor in [(0, 1, "left"), (178, 179, "right")]:
+    for a, b in [(0, 1), (178, 179)]:
         drag_comparison(at, a, b)
         assert_healthy(at)
         zoomed = chart_specs(at)[0]["layout"]
         assert zoomed["xaxis"]["range"] == [a, b]
         assert [ann["text"] for ann in zoomed["annotations"]] == [f"Day {a}", f"Day {b}"]
         assert [ann["xanchor"] for ann in zoomed["annotations"]] == ["left", "right"]
+        assert all(ann["y"] == 1 and ann["yanchor"] == "top" for ann in zoomed["annotations"])
         comparison_event(at, "reset", True)
         layout = chart_specs(at)[0]["layout"]
         assert layout["xaxis"]["range"] == [-1, 180]
-        labels = layout["annotations"]
-        assert [(ann["text"], ann["x"], ann["xanchor"]) for ann in labels] == [
-            (f"Day {a}", a, anchor), (f"Day {b}", b, anchor),
-        ]
-        assert labels[0]["yshift"] > labels[1]["yshift"]
-        assert all(ann["y"] == 1 and ann["yanchor"] == "top" for ann in labels)
+        assert not layout.get("annotations")
+        assert layout["shapes"] == original["layout"]["shapes"]
         assert layout["shapes"][:len(stage_bands)] == stage_bands
         assert [shape for shape in layout["shapes"] if shape["type"] == "rect"] == stage_bands
 
@@ -343,8 +343,7 @@ def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
     assert '<span class="op-ab-basis">Daily peak</span>' in result
     chart = chart_specs(at)[0]
     assert chart["layout"]["xaxis"]["range"] == ["2022-02-24", "2022-02-25"]
-    assert [(shape["x0"], shape["name"]) for shape in chart["layout"]["shapes"]
-            if shape.get("name", "").startswith("Day ")] == [
+    assert [(ann["x"], ann["text"]) for ann in chart["layout"]["annotations"]] == [
         ("2022-02-24", "Day 0"), ("2022-02-25", "Day 1"),
     ]
 
@@ -380,7 +379,8 @@ def test_comparison_zoom_tracks_new_drags_and_stays_reset_after_reruns():
     reset = chart_specs(at)[0]["layout"]
     assert reset["xaxis"]["range"] == [-1, 180]
     assert reset["yaxis"]["range"] == [0, 105]
-    assert [annotation["text"] for annotation in reset["annotations"]] == ["Day 48", "Day 51"]
+    assert not reset.get("annotations")
+    assert reset["shapes"] == full["layout"]["shapes"]
 
 
 def test_comparison_summary_is_above_chart_and_shows_all_games():

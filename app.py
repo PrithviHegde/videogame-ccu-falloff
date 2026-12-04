@@ -585,35 +585,21 @@ def comparison_day_label(point: int | date, release_date: date | None) -> str:
     return f"Day {day}"
 
 
-def add_comparison_markers(fig: go.Figure, endpoints: tuple[int | date, int | date],
-                           release_date: date | None = None) -> None:
-    """Draw a line at each visible endpoint and label it by day since release."""
-    start, end = sorted(endpoints)
-    lower, upper = fig.layout.xaxis.range
-    if release_date is not None:
-        lower, upper = pd.Timestamp(lower), pd.Timestamp(upper)
-        start, end = pd.Timestamp(start), pd.Timestamp(end)
-    # Leave room for longer labels near the edges, especially on narrow screens.
-    inset = (upper - lower) * .25
-    stagger = (lower <= start < end <= upper and end - start < inset
-               and (start - lower < inset or upper - end < inset))
-    for point in sorted(set(endpoints)):
-        position = pd.Timestamp(point) if release_date is not None else point
-        if not lower <= position <= upper:
-            continue
+def label_comparison_zoom(fig: go.Figure, endpoints: tuple[int | date, int | date],
+                          release_date: date | None) -> None:
+    """Label the zoom edges, or mark the center of a single-day selection."""
+    points = sorted(set(endpoints))
+    for index, point in enumerate(points):
         label = comparison_day_label(point, release_date)
-        fig.add_shape(xref="x", yref="y domain", y0=0, y1=1, type="line", x0=point, x1=point,
-                      name=label, layer="below", opacity=.8,
-                      line=dict(color=COMPARISON_LINE, width=1, dash="longdash"))
-        anchor = "right" if position == start else "left"
-        if position - lower < inset:
-            anchor = "left"
-        elif upper - position < inset:
-            anchor = "right"
+        if len(points) == 1:
+            fig.add_shape(xref="x", yref="y domain", y0=0, y1=1, type="line", x0=point, x1=point,
+                          name=label, layer="below", opacity=.8,
+                          line=dict(color=COMPARISON_LINE, width=1, dash="longdash"))
+        anchor = "left" if index == 0 and len(points) == 2 else "right"
         fig.add_annotation(
             xref="x", yref="y domain", x=point, y=1, text=label,
             xanchor=anchor, xshift=4 if anchor == "left" else -4,
-            yanchor="top", yshift=-21 if stagger and position == end else -4,
+            yanchor="top", yshift=-4,
             bgcolor="rgba(22,32,45,.85)", borderpad=1, showarrow=False,
             font=dict(color=COMPARISON_INK, size=12, weight=600),
         )
@@ -1414,7 +1400,7 @@ with st.container(border=True, key="chart_box"):
         dim_stage_markers(figure, stage_opacity)
         if zoomed:
             zoom_comparison(figure, endpoints)
-        add_comparison_markers(figure, endpoints, release_date)
+            label_comparison_zoom(figure, endpoints, release_date)
         figure.update_layout(dragmode="select", selectdirection="h")
         render_comparison_chart(figure, config, height, zoomed,
                                 on_interval=partial(store_comparison_selection, axis, bounds),
