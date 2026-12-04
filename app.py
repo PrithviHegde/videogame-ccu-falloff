@@ -144,6 +144,22 @@ st.markdown(
     .st-key-chart_controls [data-testid="stHorizontalBlock"]{
       gap:clamp(.75rem,1.5vw,1.5rem)
     }
+    .op-axis{min-width:0;margin:0;padding:0;border:0}
+    .op-axis legend{padding:0;margin-bottom:.25rem;font-size:1rem}
+    .op-axis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .op-axis-options label{
+      position:relative;display:grid;place-items:center;min-height:32px;padding:.25rem .35rem;
+      border:1px solid #2a3f55;background:#1b2838;text-align:center;font-size:.9rem
+    }
+    .op-axis-options label:first-child{border-radius:4px 0 0 4px}
+    .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
+    .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
+    .op-axis-options label:has(input:checked){
+      color:#1a9fff;border-color:#1a9fff;background:rgba(26,159,255,.1)
+    }
+    .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
+    .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
+    .op-axis-note{margin:.25rem 0 0;color:#8f98a0;font-size:.85rem;line-height:1.3}
     @container chart-controls (max-width:60rem){
       .st-key-chart_controls [data-testid="stButtonGroup"] button{
         min-width:0;padding-inline:.35rem;font-size:.9rem
@@ -1264,8 +1280,11 @@ with st.sidebar:
 # ---- Chart controls ----
 state.setdefault("days", MAX_DAYS)
 state.setdefault("units", PCT)
-state.setdefault("axis", SINCE_RELEASE)
 state.setdefault("curve", AVERAGE)
+calendar_available = len(ids) == 1
+# Send the saved choice to the browser when the single-game widget remounts.
+axis = state.get("axis", SINCE_RELEASE) if calendar_available else SINCE_RELEASE
+state["axis"] = axis
 with st.container(border=True, key="chart_controls"):
     days_col, units_col, axis_col = st.columns(
         [2.4, 2, 2.4], gap="medium", vertical_alignment="top"
@@ -1279,10 +1298,22 @@ with st.container(border=True, key="chart_controls"):
             help="% of peak puts games of different sizes on the same scale: "
                  "100% is the game's busiest day.")
     with axis_col:
-        axis = st.segmented_control(
-            "Time axis", [SINCE_RELEASE, CALENDAR], required=True,
-            key="axis", width="stretch",
-            format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
+        if calendar_available:
+            axis = st.segmented_control(
+                "Time axis", [SINCE_RELEASE, CALENDAR], required=True, key="axis", width="stretch",
+                format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
+        else:
+            # Streamlit can only disable the entire group, so use native radios here.
+            st.html("""
+                <fieldset class="op-axis" aria-describedby="op-axis-note">
+                  <legend>Time axis</legend>
+                  <div class="op-axis-options">
+                    <label><input type="radio" name="time-axis" checked>Since release</label>
+                    <label><input type="radio" name="time-axis" disabled>Calendar</label>
+                  </div>
+                  <p class="op-axis-note" id="op-axis-note">Calendar date is available with one game selected.</p>
+                </fieldset>
+                """)
 
 if not ids:
     with st.container(key="chart_toolbar"):
@@ -1359,6 +1390,17 @@ with st.container(border=True, key="chart_box"):
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
         figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
                              labels=comparison_labels, curve=curve, show_stage_labels=endpoints is None)
+        if len(ids) == 1:
+            # Reserve the same space for ticks and titles in both time-axis modes.
+            figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
+            figure.update_xaxes(title_text=axis, title_standoff=12, automargin=False, tickangle=0)
+            figure.update_yaxes(title_standoff=12, automargin=False)
+            if axis == CALENDAR:
+                # Keep date ticks on one line so they don't move the title.
+                figure.update_xaxes(tickformatstops=[
+                    dict(dtickrange=["M1", None], value="%b %Y"),
+                    dict(dtickrange=[86_400_000, "M1"], value="%b %-d, %Y"),
+                ])
     else:
         # Plotly positions annotations in panel coordinates but does not wrap them
         # to the browser width. Switch title variants using the actual chart width.

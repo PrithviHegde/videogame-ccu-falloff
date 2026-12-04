@@ -20,6 +20,15 @@ def assert_healthy(at: AppTest) -> None:
     assert not at.error, [e.value for e in at.error]
 
 
+def assert_calendar_unavailable(at: AppTest) -> None:
+    assert at.session_state["axis"] == "Days since release"
+    assert all(group.label != "Time axis" for group in at.button_group)
+    control = next(item.proto.body for item in at.get("html") if 'class="op-axis"' in item.proto.body)
+    assert '<input type="radio" name="time-axis" checked>Since release' in control
+    assert '<input type="radio" name="time-axis" disabled>Calendar' in control
+    assert "Calendar date is available with one game selected." in control
+
+
 def radio(at: AppTest, label: str):
     return next(r for r in at.radio if r.label == label)
 
@@ -41,6 +50,8 @@ def test_default_view_one_game_180_days():
     assert_healthy(at)
     assert at.multiselect(key="games").value == [ALL_GAMES[0]]
     assert at.slider(key="days").value == 180
+    assert not at.button_group(key="axis").proto.disabled
+    assert at.button_group(key="axis").options == ["Since release", "Calendar"]
     cards = " ".join(m.value for m in at.markdown)
     for stage in ("Launch", "Falloff", "Settled"):   # single-game stage cards
         assert stage in cards
@@ -71,11 +82,8 @@ def test_long_game_name_stays_compact_in_comparisons():
     bars = [bar for bar in strip["data"] if name in bar["hovertemplate"]]
     assert any("Falloff:" in bar["hovertemplate"] for bar in bars)
 
-    at.button_group(key="axis").set_value("Calendar date").run()
-    assert_healthy(at)
-    calendar = json.loads(at.get("plotly_chart")[0].proto.spec)
-    trace = next(trace for trace in calendar["data"] if trace["name"] == wrapped)
-    assert trace["showlegend"] and name in trace["text"][0]
+    trace = next(trace for trace in trend["data"] if trace.get("name") == name)
+    assert name in trace["text"][0]
     assert trace["line"]["color"] == bars[0]["marker"]["color"]
 
     at.multiselect(key="games").set_value([*ALL_GAMES[:2], 72850, 2623190]).run()
@@ -112,19 +120,57 @@ def test_long_game_name_stays_compact_in_comparisons():
     assert any(name in trace["text"][0] for trace in panels["data"])
 
 
-def test_calendar_axis_players_and_short_window():
-    at = open_app(clear_filters=True)
-    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+@pytest.mark.parametrize(("units", "days"), [("% of peak", 180), ("Players", 14)])
+def test_single_game_time_axes_use_the_same_plot_margins(units, days):
+    at = open_app()
+    at.button_group(key="units").set_value(units)
+    at.slider(key="days").set_value(days)
+    at.run()
+    release = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]
+
     at.button_group(key="axis").set_value("Calendar date").run()
-    at.button_group(key="units").set_value("Players").run()
-    at.slider(key="days").set_value(14).run()
     assert_healthy(at)
+    assert at.button_group(key="axis").value == "Calendar date"
+    calendar = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]
+    assert release["margin"] == calendar["margin"]
+    assert release["margin"]["autoexpand"] is False
+    assert release["xaxis"]["title"]["text"] == "Days since release"
+    assert calendar["xaxis"]["title"]["text"] == "Calendar date"
+    for axis in ("xaxis", "yaxis"):
+        assert release[axis]["automargin"] is calendar[axis]["automargin"] is False
+        assert release[axis]["title"]["standoff"] == calendar[axis]["title"]["standoff"]
+
+
+def test_calendar_axis_resets_when_adding_games_and_stays_reset_when_removing_them():
+    at = open_app()
+    at.button_group(key="axis").set_value("Calendar date").run()
+    at.toggle(key="compare_ab").set_value(True).run()
+    assert at.date_input
+
+    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+    assert_healthy(at)
+    assert_calendar_unavailable(at)
+    assert not at.date_input
+    assert at.number_input(key="compare_day_a")
+    trend, strip = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"] == [-1, 180]
+
+    at.multiselect(key="games").set_value(ALL_GAMES[:1]).run()
+    assert_healthy(at)
+    axis = at.button_group(key="axis")
+    assert not axis.proto.disabled
+    assert axis.value == "Days since release"
+    assert axis.proto.set_value
+    at.button_group(key="axis").set_value("Calendar date").run()
+    assert_healthy(at)
+    assert at.button_group(key="axis").value == "Calendar date"
+    assert at.date_input
 
 
 @pytest.mark.parametrize(("layout", "axis", "game_count"), [
     ("One chart", "Days since release", 1),
     ("One chart", "Days since release", 2),
-    ("One chart", "Calendar date", 2),
+    ("One chart", "Calendar date", 1),
     ("Side by side", "Days since release", 2),
 ])
 def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
@@ -247,7 +293,6 @@ def test_narrow_comparison_labels_stay_inside_each_edge():
 
 def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
     at = open_app()
-    at.multiselect(key="games").set_value(ALL_GAMES[:2])
     at.button_group(key="axis").set_value("Calendar date")
     at.button_group(key="units").set_value("Players")
     at.button_group(key="curve").set_value("Daily peak")
@@ -259,7 +304,7 @@ def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
     assert_healthy(at)
     result = next(node.proto.body for node in at.get("html") if "<ul class=\"op-ab-results\"" in node.proto.body)
     assert "CCU (" in result and "%)" in result
-    assert '<strong>Cyberpunk 2077</strong><span class="op-ab-values">— → —</span>' in result
+    assert result.count("<li ") == 1
     assert '<strong>Elden Ring</strong><span class="op-ab-values">—' not in result
     assert 'class="op-ab-interval">2022-02-24 → 2022-02-25</h2>' in result
     assert '<span class="op-ab-basis">Daily peak</span>' in result
@@ -307,7 +352,8 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     at.selectbox(key="f_mode").set_value("Multiplayer")
     at.slider(key="days").set_value(30)
     at.button_group(key="units").set_value("Players")
-    at.button_group(key="axis").set_value("Calendar date")
+    if len(games) == 1:
+        at.button_group(key="axis").set_value("Calendar date")
     at.button_group(key="curve").set_value("Daily peak")
     if len(games) > 1:
         at.button_group(key="layout").set_value("Side by side")
@@ -335,7 +381,12 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     assert at.selectbox(key="f_mode").value == "Multiplayer"
     assert at.slider(key="days").value == 30
     assert at.button_group(key="units").value == "Players"
-    assert at.button_group(key="axis").value == "Calendar date"
+    if len(games) == 1:
+        axis = at.button_group(key="axis")
+        assert axis.value == "Calendar date"
+        assert not axis.proto.disabled
+    else:
+        assert_calendar_unavailable(at)
     assert at.button_group(key="curve").value == "Daily peak"
     if len(games) > 1:
         assert at.button_group(key="layout").value == "Side by side"
@@ -344,9 +395,15 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
 
 def test_no_games_selected():
     at = open_app()
+    at.button_group(key="axis").set_value("Calendar date").run()
     at.multiselect(key="games").set_value([]).run()
     assert_healthy(at)
     assert at.info
+    assert_calendar_unavailable(at)
+    at.multiselect(key="games").set_value(ALL_GAMES[:1]).run()
+    assert_healthy(at)
+    assert not at.button_group(key="axis").proto.disabled
+    assert at.button_group(key="axis").value == "Days since release"
 
 
 def test_filters_start_open_and_list_every_game():
