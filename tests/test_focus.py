@@ -18,7 +18,8 @@ def chart(at: AppTest) -> dict:
 def lines(fig: dict) -> dict:
     """Clickable line traces by AppID -> (width, opacity)."""
     return {t["customdata"][0]: (t["line"]["width"], t.get("opacity", 1))
-            for t in fig["data"] if t.get("type") == "scatter" and len(t.get("customdata", [])) > 1}
+            for t in fig["data"]
+            if t.get("mode") == "lines" and len(t.get("customdata", [])) > 1}
 
 
 def open_with(games: list[int]) -> AppTest:
@@ -61,3 +62,11 @@ def test_players_axis_not_stretched_by_click_catcher():
     data = pd.read_parquet(Path(APP_FILE).parent / "processed" / "launch_daily.parquet")
     peak = data.loc[data["appid"].isin([ELDEN, CYBERPUNK]), "players"].max()
     assert 1.0 < top / peak < 1.1                            # the higher peak + 5%
+
+
+def test_clickable_lines_have_hit_points_every_quarter_day():
+    at = open_with([ELDEN, CYBERPUNK])
+    hits = [t for t in chart(at)["data"] if t.get("mode") == "markers"
+            and len(t.get("customdata", [])) > 1]
+    assert {h["customdata"][0] for h in hits} == {ELDEN, CYBERPUNK}
+    assert all(len(h["customdata"]) > 600 for h in hits)     # ~4 per day over 180 days

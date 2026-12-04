@@ -473,6 +473,7 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         uirevision="keep",
         # Dragging zooms. (Streamlit switches it to panning when chart clicks are on.)
         dragmode="zoom",
+        hoverdistance=HOVER_REACH,
     )
 
 
@@ -499,11 +500,36 @@ def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> 
 NORMAL = dict(width=2.5, opacity=1)
 FOCUSED = dict(width=3.5, opacity=1)
 FADED = dict(width=2, opacity=.22)
-# Plotly only reports clicks on points it can select, and a plain line has none:
-# focusable lines get invisible markers, kept invisible when one is selected.
+# How close (px) the pointer must be to a line to hover or click it.
+HOVER_REACH = 12
+# Plotly only reports clicks on points, and it picks the point nearest the
+# pointer, not the nearest line. One point per day is too sparse where a line
+# drops steeply (neighbouring days can be 40+ px apart, and another game's point
+# may be nearer). So each clickable line gets invisible points every quarter day.
+HIT_STEP = .25
 _HIDDEN = dict(marker=dict(opacity=0))
-CLICKABLE = dict(mode="lines+markers", marker=dict(size=8, opacity=0),
-                 selected=_HIDDEN, unselected=_HIDDEN)
+
+
+def add_hit_points(fig: go.Figure, game: pd.DataFrame, y_col: str, axis: str,
+                   text: list[str], tag: int) -> None:
+    """Invisible, clickable points along one game's line, every HIT_STEP days,
+    carrying the game's AppID. Their hover text is the nearest day's."""
+    days = game["day"].to_numpy(dtype=float)
+    y = game[y_col].to_numpy(dtype=float)
+    fine = np.arange(days[0], days[-1] + 1e-9, HIT_STEP)
+    lo = np.clip(np.searchsorted(days, fine, side="right") - 1, 0, len(days) - 1)
+    hi = np.clip(lo + 1, 0, len(days) - 1)
+    keep = ~(np.isnan(y[lo]) | np.isnan(y[hi]))           # no points across data gaps
+    fine = fine[keep]
+    fine_y = np.interp(fine, days, np.nan_to_num(y))
+    x = (fine if axis == SINCE_RELEASE
+         else game["date"].iloc[0] + pd.to_timedelta(fine - days[0], unit="D"))
+    nearest = np.clip(np.rint(fine - days[0]).astype(int), 0, len(text) - 1)
+    fig.add_trace(go.Scatter(
+        x=x, y=fine_y, mode="markers", marker=dict(size=4, opacity=0), showlegend=False,
+        customdata=[tag] * len(fine), text=[text[i] for i in nearest],
+        hovertemplate="%{text}<extra></extra>", selected=_HIDDEN, unselected=_HIDDEN,
+    ))
 
 
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
@@ -511,7 +537,7 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
              tag: int | None = None, **where) -> None:
     """One game's lines. With several games on one chart, `look` (width, opacity)
     sets the weight of its line for focus, and `tag` (its AppID) makes the line
-    clickable: a click reports it back (see on_chart_click)."""
+    clickable: a click near it reports it back (see on_chart_click)."""
     raw, smooth = ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
@@ -522,16 +548,18 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
             text=text, hovertemplate="%{text}<extra></extra>", showlegend=False,
         ), **where)
     look = look or NORMAL
-    clickable = (dict(CLICKABLE, customdata=[tag] * len(game)) if tag is not None
-                 else dict(mode="lines"))
     fig.add_trace(go.Scatter(
-        x=x, y=game[smooth], name=name, connectgaps=False,
+        x=x, y=game[smooth], mode="lines", name=name, connectgaps=False,
         line=dict(color=color, width=look["width"]), opacity=look["opacity"], text=text,
         # With the daily line shown (one game per chart), a soft fill under the
         # average, like Steam's own player-count graphs.
         fill="tozeroy" if show_daily else None, fillcolor=tint(color, .13),
-        hovertemplate="%{text}<extra></extra>", showlegend=legend, **clickable,
+        hovertemplate="%{text}<extra></extra>", showlegend=legend,
+        # Clickable lines: hover and clicks go to the hit points instead.
+        **(dict(hoverinfo="skip", customdata=[tag] * len(game)) if tag is not None else {}),
     ), **where)
+    if tag is not None:
+        add_hit_points(fig, game, smooth, axis, text, tag)
 
 
 def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axis: str,
