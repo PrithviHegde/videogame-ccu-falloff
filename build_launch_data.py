@@ -59,6 +59,11 @@ GAMES = {
     # shows 2012. Day 0 is the CS2 launch instead.
     730: ("Counter-Strike 2", "2023-09-27"),
     2807960: ("Battlefield 6", "2025-10-10"),
+    3241660: ("R.E.P.O.", "2025-02-26"),
+    1966720: ("Lethal Company", "2023-10-23"),
+    4704690: ("MECCHA CHAMELEON", "2026-06-10"),
+    739630: ("Phasmophobia", "2020-09-18"),
+    3527290: ("PEAK", "2025-06-16"),
 }
 
 
