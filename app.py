@@ -597,6 +597,11 @@ REFERENCE_LINE = dict(width=1.5, dash="dot")
 REFERENCE_OPACITY = .55     # see-through, so it never hides the text in the bars
 
 
+def strip_height(ids: list[int]) -> int:
+    """Height (px) of the stage bars chart."""
+    return STRIP_ROW * len(ids) + 58
+
+
 def strip_left_margin(ids: list[int], names: dict) -> int:
     """Left margin (px) that fits the longest game name in the stage bars; the
     line chart above uses the same margin so both share one days axis."""
@@ -663,7 +668,7 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                       line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
                       opacity=reference_opacity(appid, focus))
     fig.update_yaxes(range=[-.5, rows - .5])
-    base_layout(fig, STRIP_ROW * len(ids) + 58)
+    base_layout(fig, strip_height(ids))
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
     fig.update_yaxes(showgrid=False, automargin=False, tickfont=dict(color=INK, size=14))
@@ -710,7 +715,8 @@ def reference_opacity(appid: int, focus: int | None) -> float:
 
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
                 units: str, axis: str, days: int, left: int | None = None,
-                focus: int | None = None, clickable: bool = False) -> go.Figure:
+                focus: int | None = None, clickable: bool = False,
+                height: int | None = None) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
@@ -734,7 +740,7 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
         appid = ids[0]
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
                         units, axis, days, labels=True)
-    base_layout(fig, None)
+    base_layout(fig, height)
     style_axes(fig, units)
     if clickable:
         add_click_catcher(fig, data, ids, units, axis, days)
@@ -781,9 +787,9 @@ def headline_text(s: dict) -> tuple[str, str]:
 
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
-                    names: dict, units: str, axis: str, days: int) -> go.Figure:
-    """One panel per game. No fixed height: it stretches to the window like the
-    line chart (see the chart box on the page)."""
+                    names: dict, units: str, axis: str, days: int,
+                    height: int | None = None) -> go.Figure:
+    """One panel per game, sized like the line chart (see the chart box on the page)."""
     ncols = 2
     nrows = math.ceil(len(ids) / ncols)
     titles = []
@@ -807,7 +813,7 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         fig.update_xaxes(range=x_range(data, [appid], axis, days), **where)
         if axis == SINCE_RELEASE and r == nrows - 1:
             fig.update_xaxes(title=SINCE_RELEASE, **where)
-    base_layout(fig, None)
+    base_layout(fig, height)
     fig.update_layout(margin=dict(l=10, r=10, t=44, b=10))
     # Titles left-aligned over each panel, at the same size as the rest of the page.
     for i, ann in enumerate(fig.layout.annotations[:len(ids)]):
@@ -921,6 +927,37 @@ def remove_chip() -> None:
     if key:
         st.session_state[key] = DEFAULTS[key]
     st.session_state["chips"] = None
+
+
+# Reports the browser window's height to the app (and again, after a pause, when
+# the window is resized), so charts can be given an exact height in pixels.
+_VIEWPORT = st.components.v2.component(
+    "op_viewport",
+    js="""
+export default function ({ data, setStateValue }) {
+  let sent = data && data.height;
+  const send = () => {
+    const h = window.innerHeight;
+    if (h !== sent) { sent = h; setStateValue("height", h); }
+  };
+  // Runs again on every rerun: replace the previous listener, don't stack them.
+  if (window.__opViewportResize) window.removeEventListener("resize", window.__opViewportResize);
+  let timer;
+  window.__opViewportResize = () => { clearTimeout(timer); timer = setTimeout(send, 250); };
+  window.addEventListener("resize", window.__opViewportResize);
+  send();
+  return () => { clearTimeout(timer); window.removeEventListener("resize", window.__opViewportResize); };
+}
+""",
+)
+
+
+def viewport_height() -> int | None:
+    """The browser window's height in pixels; None until the browser reports it."""
+    st.html("<style>.st-key-viewport{display:none}</style>")
+    known = (st.session_state.get("viewport") or {}).get("height")
+    _VIEWPORT(key="viewport", data={"height": known}, on_height_change=lambda: None)
+    return int(known) if known else None
 
 
 def on_chart_click(key: str) -> None:
@@ -1064,14 +1101,20 @@ if len(ids) == 1:
 # The line chart reaches down to the bottom of the window, whatever its size: its
 # height is the window height minus what sits above and below it (title, controls,
 # the stage cards for one game, the stage bars for several), with a minimum so it
-# never gets cramped. Plotly fills that space ("responsive" also refits it when the
-# window is resized).
+# never gets cramped. When the window is resized, the browser reports the new
+# height and the page reruns (see viewport_height).
 layout = st.session_state.get("layout", "One chart") if len(ids) > 1 else "One chart"
 strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
-if True:   # every view stretches to the bottom of the window
-    above = (CHART_TOP_ONE_GAME if len(ids) == 1
-             else CHART_TOP_SEVERAL + (STRIP_ROW * len(ids) + 58 if strip else 0))
-    least = CHART_MIN_HEIGHT if layout == "One chart" else 300 * math.ceil(len(ids) / 2)
+above = (CHART_TOP_ONE_GAME if len(ids) == 1
+         else CHART_TOP_SEVERAL + (strip_height(ids) if strip else 0))
+least = CHART_MIN_HEIGHT if layout == "One chart" else 300 * math.ceil(len(ids) / 2)
+# The chart gets its height in pixels, worked out from the window height. Given
+# only CSS, Streamlit draws every new chart at Plotly's default 450 px for one
+# frame before resizing it, which flickers on each click. Until the browser has
+# reported the window height (the very first run), CSS stretches it instead.
+window_height = viewport_height()
+chart_height = max(least, window_height - above) if window_height else None
+if chart_height is None:
     height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
             # Doubled class names: more specific than Streamlit's own height rules.
@@ -1110,11 +1153,15 @@ with st.container(border=True, key="chart_box"):
             return (dict(on_select=partial(on_chart_click, key), selection_mode="points")
                     if several else {})
         st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                                    focus=focus, clickable=several),
-                        width="stretch", config=config, key="trend", **clicks("trend"))
+                                    focus=focus, clickable=several, height=chart_height),
+                        width="stretch", height=chart_height or "stretch", config=config,
+                        key="trend", **clicks("trend"))
         if strip:
             st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left, focus),
-                            width="stretch", config=config, key="strip", **clicks("strip"))
+                            width="stretch", height=strip_height(ids), config=config,
+                            key="strip", **clicks("strip"))
     else:
-        st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days),
-                        width="stretch", config=config, key="trend")
+        st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days,
+                                        height=chart_height),
+                        width="stretch", height=chart_height or "content", config=config,
+                        key="trend")
