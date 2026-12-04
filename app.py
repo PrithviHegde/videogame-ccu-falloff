@@ -15,6 +15,7 @@ at the same time (concurrent players), NOT unique users or retention.
 """
 from __future__ import annotations
 
+from functools import partial
 from html import escape
 from pathlib import Path
 import math
@@ -470,6 +471,8 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
         uirevision="keep",
+        # Dragging zooms. (Streamlit switches it to panning when chart clicks are on.)
+        dragmode="zoom",
     )
 
 
@@ -491,25 +494,59 @@ def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> 
     return kept
 
 
+# Line weights. The line in front is thick and solid; the one behind is thin
+# and see-through. One game: the daily peaks and the 7-day average swap places
+# when clicked. Several games: the clicked game comes forward, the others fade
+# (click it again to undo).
+FRONT = dict(width=2.5, opacity=1)
+BEHIND = dict(width=1, opacity=.35)
+FOCUSED = dict(width=3.5, opacity=1)
+FADED = dict(width=2, opacity=.22)
+DAILY, AVERAGE = "daily", "average"     # which line of one game is in front
+# Plotly only reports clicks on points it can select, and a plain line has none:
+# give each line invisible markers, and keep them invisible when one is selected.
+_HIDDEN = dict(marker=dict(opacity=0))
+CLICKABLE = dict(mode="lines+markers", marker=dict(size=8, opacity=0),
+                 selected=_HIDDEN, unselected=_HIDDEN)
+
+
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
-             axis: str, show_daily: bool, legend: bool, **where) -> None:
+             axis: str, show_daily: bool, legend: bool, front: str = AVERAGE,
+             look: dict | None = None, tag=None, **where) -> None:
+    """One game's lines. With show_daily, `front` says which of the two lines is
+    the thick one. `look` (width, opacity) overrides the average line's weight,
+    for focus with several games. Each line carries `tag` (or DAILY / AVERAGE) as
+    customdata, so a click on it can be traced back (see on_chart_click)."""
     raw, smooth = ("pct", "smooth_pct") if units == PCT else ("players", "smooth")
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
-    if show_daily:
+    n = len(game)
+
+    def daily_line():
+        w = FRONT if front == DAILY else BEHIND
         fig.add_trace(go.Scatter(
-            x=x, y=game[raw], mode="lines", name=f"{name} · daily peak",
-            line=dict(color=color, width=1), opacity=.35, connectgaps=False,
-            text=text, hovertemplate="%{text}<extra></extra>", showlegend=False,
+            x=x, y=game[raw], name=f"{name} · daily peak", **CLICKABLE,
+            line=dict(color=color, width=w["width"]), opacity=w["opacity"],
+            connectgaps=False, text=text, customdata=[tag or DAILY] * n,
+            hovertemplate="%{text}<extra></extra>", showlegend=False,
         ), **where)
+
+    w = look or (FRONT if front == AVERAGE or not show_daily else BEHIND)
+    if show_daily and front == AVERAGE:
+        daily_line()                     # drawn first, so it sits behind
     fig.add_trace(go.Scatter(
-        x=x, y=game[smooth], mode="lines", name=name, connectgaps=False,
-        line=dict(color=color, width=2.5), text=text,
+        x=x, y=game[smooth], name=name, connectgaps=False, **CLICKABLE,
+        line=dict(color=color, width=w["width"]), opacity=w["opacity"], text=text,
+        customdata=[tag or AVERAGE] * n,
         # With the daily line shown (one game per chart), a soft fill under the
-        # average, like Steam's own player-count graphs.
-        fill="tozeroy" if show_daily else None, fillcolor=tint(color, .13),
+        # average, like Steam's own player-count graphs. Fainter while the daily
+        # line is in front (the line's opacity also applies to its fill).
+        fill="tozeroy" if show_daily else None,
+        fillcolor=tint(color, .13 if front == AVERAGE else .3),
         hovertemplate="%{text}<extra></extra>", showlegend=legend,
     ), **where)
+    if show_daily and front == DAILY:
+        daily_line()                     # drawn last, so it sits in front
 
 
 def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axis: str,
@@ -582,8 +619,9 @@ def strip_left_margin(ids: list[int], names: dict) -> int:
 
 
 def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, colors: dict,
-                days: int, left: int) -> go.Figure:
-    """One bar per game on the days axis: ↗ growth, ↘ falloff, then where it ends up."""
+                days: int, left: int, focus: int | None = None) -> go.Figure:
+    """One bar per game on the days axis: ↗ growth, ↘ falloff, then where it ends up.
+    With a game in focus, the other games' bars fade, as their lines do above."""
     fig = go.Figure()
     for appid in reversed(ids):          # first game on top
         s, name, color = stages[appid], names[appid], colors[appid]
@@ -624,7 +662,8 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                 textfont=dict(size=13, color="#FFFFFF" if alpha > .5 else INK),
                 hovertemplate=(f"<b>{escape(name)}</b> · {escape(s['shape'])}<br>"
                                f"{escape(hover)}<extra></extra>"),
-                showlegend=False, width=.78,
+                showlegend=False, width=.78, customdata=[appid],
+                opacity=FADED["opacity"] * 1.5 if faded(appid, focus) else 1,
             ))
     # Reference lines: continue each game's dotted line from the chart above
     # down to the edge of its bar segment. Rows are bottom-up in reversed(ids).
@@ -637,7 +676,7 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
         # Starts above the plot (y0 > 1) so it meets the line coming down from the chart above.
         fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=1.3, y1=bar_top,
                       line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
-                      opacity=REFERENCE_OPACITY)
+                      opacity=reference_opacity(appid, focus))
     fig.update_yaxes(range=[-.5, rows - .5])
     base_layout(fig, STRIP_ROW * len(ids) + 58)
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
@@ -649,19 +688,39 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
     return fig
 
 
+def faded(appid: int, focus: int | None) -> bool:
+    return focus is not None and appid != focus
+
+
+def reference_opacity(appid: int, focus: int | None) -> float:
+    return REFERENCE_OPACITY * (.35 if faded(appid, focus) else 1)
+
+
 def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, names: dict,
-                units: str, axis: str, days: int, left: int | None = None) -> go.Figure:
+                units: str, axis: str, days: int, left: int | None = None,
+                front: str = AVERAGE, focus: int | None = None) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
-    the shared left margin `left`."""
+    the shared left margin `left`.
+
+    Clicking a line (see on_chart_click): with one game, `front` is the line
+    drawn thick (daily peaks or 7-day average); with several, `focus` is the
+    game drawn bold, with the others faded."""
     single = len(ids) == 1
     strip = left is not None
     fig = go.Figure()
-    for appid in ids:
+    # The focused game is drawn last, so it's on top; legendrank keeps the legend order.
+    order = sorted(ids, key=lambda a: a == focus)
+    for appid in order:
+        look = None if single else (FOCUSED if appid == focus
+                                    else FADED if faded(appid, focus) else FRONT)
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
-                 units, axis, show_daily=single, legend=not single and not strip)
+                 units, axis, show_daily=single, legend=not single and not strip,
+                 front=front, look=look, tag=None if single else appid)
+        fig.data[-1].legendrank = 1000 + ids.index(appid)
     if single:
+        appid = ids[0]
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
                         units, axis, days, labels=True)
     base_layout(fig, None)
@@ -688,11 +747,11 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
             # line in the stage bars below without a gap.
             fig.add_shape(type="line", xref="x", yref="paper", x0=day, x1=day, y0=-.2, y1=1,
                           line=dict(color=colors[appid], **REFERENCE_LINE), layer="below",
-                          opacity=REFERENCE_OPACITY)
+                          opacity=reference_opacity(appid, focus))
             what = (f"levels off on day {day}, after losing {s['lost_pct']:.0f}% from its peak"
                     if s["has_falloff"] else f"peaks on day {day}")
             fig.add_trace(go.Scatter(
-                x=[day], y=[y], mode="markers", showlegend=False,
+                x=[day], y=[y], mode="markers", showlegend=False, customdata=[appid],
                 marker=dict(size=16, color=colors[appid], opacity=0),   # hover target only
                 hovertemplate=f"<b>{escape(names[appid])}</b><br>{escape(what)}<extra></extra>",
             ))
@@ -849,6 +908,25 @@ def remove_chip() -> None:
     if key:
         st.session_state[key] = DEFAULTS[key]
     st.session_state["chips"] = None
+
+
+def on_chart_click(key: str) -> None:
+    """A click on the line chart or the stage bars. Each line or bar carries its
+    target as customdata: DAILY / AVERAGE (one game) or an AppID (several).
+    One game: the clicked line goes in front. Several: the clicked game comes
+    into focus; clicking it again shows all of them equally. (A click on empty
+    space doesn't reach the app: Plotly only reports clicks on points.)"""
+    points = (st.session_state.get(key) or {}).get("selection", {}).get("points", [])
+    target = points[0].get("customdata") if points else None
+    if isinstance(target, list):
+        target = target[0] if target else None
+    if target in (DAILY, AVERAGE):
+        st.session_state["front"] = target
+    elif target is None:
+        st.session_state["focus"] = None
+    else:
+        target = int(target)
+        st.session_state["focus"] = None if st.session_state.get("focus") == target else target
 
 
 def mark(label: str, changed: bool) -> str:
@@ -1009,11 +1087,20 @@ with st.container(border=True, key="chart_box"):
     config = {"displaylogo": False, "responsive": True}
     if layout == "One chart":
         left = strip_left_margin(ids, names) if strip else None
-        st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left),
-                        width="stretch", config=config, key="trend")
+        if st.session_state.get("focus") not in ids or len(ids) == 1:
+            st.session_state["focus"] = None      # the focused game was removed
+        front = st.session_state.get("front", AVERAGE)
+        focus = st.session_state["focus"]
+        # Clicks select a point (no box or lasso, so dragging still zooms).
+        click = dict(selection_mode="points")
+        st.plotly_chart(trend_chart(data, ids, stages, colors, names, units, axis, days, left,
+                                    front=front, focus=focus),
+                        width="stretch", config=config, key="trend",
+                        on_select=partial(on_chart_click, "trend"), **click)
         if strip:
-            st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left),
-                            width="stretch", config=config, key="strip")
+            st.plotly_chart(stage_strip(data, ids, stages, names, colors, days, left, focus),
+                            width="stretch", config=config, key="strip",
+                            on_select=partial(on_chart_click, "strip"), **click)
     else:
         st.plotly_chart(small_multiples(data, ids, stages, colors, names, units, axis, days),
                         width="stretch", config=config, key="trend")
