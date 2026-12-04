@@ -61,8 +61,24 @@ STORIES = [
         },
     ),
     Story(
+            id="free",
+            label="Story 3 · Free Top 5",
+            title="Free Games Top 5",
+            intro="Top 5 Free games based on highest CCU count. Free games are more accessible "
+                  "to try due to their pricepoint. Players can try without buying which makes "
+                  "trying them more enticing to try without buyers remorse.",
+            kind=RANKING,
+            games={
+                1599340: "Lost Ark",
+                2767030: "Marvel Rivals",
+                2429640: "Throne and Liberty",
+                2074920: "The First Descendant",
+                2139460: "Once Human",
+            },
+    ),
+    Story(
         id="updates",
-        label="Story 3 · Peaks + Falloffs",
+        label="Story 4 · Peaks + Falloffs",
         title="Mods, updates and the player curve",
         intro="Do updates, DLC and mod support bring players back? For each game, the events "
               "from data/story_events.csv are marked on its first 180 days, with the "
@@ -79,26 +95,9 @@ STORIES = [
     ),
     Story(
         id="tga",
-        label="Story 4 · TGA player-support winners",
+        label="Story 5 · TGA player-support winners",
         title="Player-support winners at The Game Awards",
         intro="Games recognized for supporting their players after launch.",
         kind=SOON,
-    ),
-    Story(
-        id="free",
-        label="Story 5 · Free Games Falloff",
-        title="Free Games and their CCU Falloff",
-        intro="Free games are more accessible to try due to their pricepoint. "
-              "Players can try without buying which makes them more enticing to try without "
-              "buyers remorse.",
-        kind=RANKING,
-        games={
-            2767030: "Marvel Rivals",
-            1172470: "Apex Legends",
-            1599340: "Lost Ark",
-            2074920: "The First Descendant",
-            2139460: "Once Human",
-            2429640: "Throne and Liberty",
-        },
     ),
 ]
