@@ -78,11 +78,21 @@ STORIES = [
         },
     ),
     Story(
-        id="tga",
-        label="Story 4 · TGA player-support winners",
-        title="Player-support winners at The Game Awards",
-        intro="Games recognized for supporting their players after launch.",
-        kind=SOON,
+        id="friendslop",
+        label="Story 4 · Friendslop",
+        title="Friendslop: five co-op breakouts",
+        intro="R.E.P.O., Lethal Company, Meccha Chameleon, Phasmophobia and Peak bring "
+              "friends together for chaotic co-op runs. Compare their first 180 days on "
+              "Steam: which drew the biggest crowd, which fell off fastest, and where "
+              "did each game's player curve settle?",
+        kind=RANKING,
+        games={
+            3241660: "R.E.P.O.",
+            1966720: "Lethal Company",
+            4704690: "Meccha Chameleon",
+            739630: "Phasmophobia",
+            3527290: "Peak",
+        },
     ),
     Story(
         id="free",
