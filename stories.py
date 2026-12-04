@@ -94,4 +94,21 @@ STORIES = [
             3527290: "Peak",
         },
     ),
+    Story(
+        id="free",
+        label="Story 5 · Free Games Falloff",
+        title="Free Games and their CCU Falloff",
+        intro="Free games are more accessible to try due to their pricepoint. "
+              "Players can try without buying which makes them more enticing to try without "
+              "buyers remorse.",
+        kind=RANKING,
+        games={
+            2767030: "Marvel Rivals",
+            1172470: "Apex Legends",
+            1599340: "Lost Ark",
+            2074920: "The First Descendant",
+            2139460: "Once Human",
+            2429640: "Throne and Liberty",
+        },
+    ),
 ]
