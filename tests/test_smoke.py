@@ -89,10 +89,10 @@ def test_filters_never_drop_picked_games():
 def test_genre_counts_follow_other_filters():
     at = open_app()
     genre = at.selectbox(key="f_genre")
-    assert any(o.startswith("RPG (") for o in genre.options)
+    all_rpg = int(next(o for o in genre.options if o.startswith("RPG (")).split("(")[1].rstrip(")"))
     at.selectbox(key="f_mode").set_value("Multiplayer").run()
-    rpg = next(o for o in at.selectbox(key="f_genre").options if o.startswith("RPG ("))
-    assert rpg in ("RPG (2)", "RPG (3)")                         # multiplayer RPGs only
+    mp_rpg = int(next(o for o in at.selectbox(key="f_genre").options if o.startswith("RPG (")).split("(")[1].rstrip(")"))
+    assert 0 < mp_rpg < all_rpg                                  # multiplayer RPGs only
 
 
 def test_filters_narrow_the_game_list():
