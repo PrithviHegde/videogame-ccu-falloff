@@ -534,7 +534,7 @@ def to_x(game: pd.DataFrame, day: float, axis: str):
     """Position of a day number on the chosen axis."""
     if axis == SINCE_RELEASE:
         return day
-    return game["date"].iloc[0] + pd.Timedelta(days=float(day))
+    return game["date"].iloc[0] + pd.Timedelta(float(day), unit="D")
 
 
 def x_range(data: pd.DataFrame, ids: list[int], axis: str, days: int):
@@ -542,7 +542,7 @@ def x_range(data: pd.DataFrame, ids: list[int], axis: str, days: int):
         sel = data.loc[data["appid"].isin(ids)]
         start = sel.loc[sel["day"].eq(0), "date"].min()
         end = sel.loc[sel["day"].eq(days - 1), "date"].max()
-        return [start - pd.Timedelta(days=3), end + pd.Timedelta(days=3)]
+        return [start - pd.Timedelta(3, unit="D"), end + pd.Timedelta(3, unit="D")]
     return [-1, days]
 
 
@@ -620,7 +620,7 @@ def comparison_box_range(box: dict, axis: str, bounds: tuple[int | date, int | d
         if axis == CALENDAR:
             dates = [pd.Timestamp(value, unit="ms") if isinstance(value, (int, float))
                      else pd.Timestamp(value) for value in x]
-            points = [(value + pd.Timedelta(hours=12)).date() for value in dates]
+            points = [(value + pd.Timedelta(12, unit="h")).date() for value in dates]
         else:
             points = [math.floor(float(value) + .5) for value in x]
     except (TypeError, ValueError, OverflowError):
@@ -1126,7 +1126,7 @@ def zoom_comparison(figure: go.Figure, endpoints: tuple[int | date, int | date])
     if a == b:
         if isinstance(a, date):
             a = b = pd.Timestamp(a)
-            padding = pd.Timedelta(hours=12)
+            padding = pd.Timedelta(12, unit="h")
         else:
             padding = .5
         a, b = a - padding, b + padding

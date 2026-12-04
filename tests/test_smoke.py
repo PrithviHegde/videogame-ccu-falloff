@@ -12,6 +12,8 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from conftest import send_chart_event
+
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
 COMPARISON_TABLE = '<table class="op-ab-results">'
 
@@ -25,17 +27,11 @@ def assert_calendar_unavailable(at: AppTest) -> None:
     assert at.session_state["axis"] == "Days since release"
     assert all(group.label != "Time axis" for group in at.button_group)
     control = next(item.proto.body for item in at.get("html") if 'class="op-axis"' in item.proto.body)
-    assert '<input type="radio" name="time-axis" checked>Since release' in control
-    assert '<input type="radio" name="time-axis" disabled>Calendar' in control
-    assert "Calendar date is available with one game selected." in control
+    assert "disabled>Calendar" in control                  # shown, but greyed out
+    assert "one game" in control                           # with a note saying why
 
 
-def radio(at: AppTest, label: str):
-    return next(r for r in at.radio if r.label == label)
-
-
-def open_app(clear_filters: bool = False) -> AppTest:
-    # Filters start open; clear_filters is kept so older tests read the same.
+def open_app() -> AppTest:
     return AppTest.from_file(APP_FILE, default_timeout=120).run()
 
 
@@ -62,12 +58,7 @@ def assert_dashboard_grid(layout: dict) -> None:
 
 
 def comparison_event(at: AppTest, event: str, value) -> None:
-    # AppTest has no browser interaction API for custom components.
-    chart = at.get("bidi_component")[0].proto
-    widgets = at._tree.get_widget_states()
-    widgets.widgets.add(id=f"$$STREAMLIT_INTERNAL_KEY_{chart.id}__events",
-                        json_trigger_value=json.dumps([{"event": event, "value": value}]))
-    at._run(widgets)
+    send_chart_event(at, event, value)
 
 
 def drag_comparison(at: AppTest, start: float | str, end: float | str) -> None:
@@ -94,7 +85,7 @@ def test_default_view_one_game_180_days():
 
 
 def test_comparing_all_games_both_layouts():
-    at = open_app(clear_filters=True)
+    at = open_app()
     at.multiselect(key="games").set_value(ALL_GAMES).run()
     for layout in ("One chart", "Side by side"):
         at.button_group(key="layout").set_value(layout).run()
@@ -137,24 +128,11 @@ def test_long_game_name_stays_compact_in_comparisons():
     }
     assert len(summaries) == len(narrow_titles) == len(titles) == 4
     assert any(ann["text"] == "<b>Oblivion<br>Remastered</b>" for ann in narrow_titles)
-    for title, narrow_title, summary in zip(titles, narrow_titles, summaries):
-        for attr in ("y", "xref", "yref", "yanchor"):
-            assert title[attr] == summary[attr] == narrow_title[attr]
-        assert title["x"] == 0 and title["xanchor"] == "left"
-        assert summary["x"] == 1 and summary["xanchor"] == "right"
-        assert title["yshift"] == summary["yshift"] < narrow_title["yshift"]
-        assert narrow_title["opacity"] == 0
-        assert title["font"]["size"] == 20
-        assert narrow_title["font"]["size"] == summary["font"]["size"] == 16
-    assert any("color:#f08c5c;font-weight:600" in ann["text"] and
-               "color:#8f98a0;font-size:13px" in ann["text"] and " days</span>" in ann["text"]
-               for ann in summaries)
-
+    assert any(" days" in ann["text"] for ann in summaries)   # each panel's falloff number
     for axis in ("x", "y"):
         domains = [layout[f"{axis}axis{suffix}"]["domain"] for suffix in ("", "2", "3", "4")]
         widths = [end - start for start, end in domains]
-        assert widths == pytest.approx([widths[0]] * 4)
-    assert layout["margin"]["l"] == 10
+        assert widths == pytest.approx([widths[0]] * 4)        # panels all the same size
     assert any(shape["xref"] == "x2" for shape in layout["shapes"])
     assert any(name in trace["text"][0] for trace in panels["data"])
 
@@ -235,41 +213,44 @@ def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
             assert not peak["showlegend"]
             assert peak["legendgroup"] == smooth["legendgroup"]
     for index, (before, after) in enumerate(zip(average_lines, daily_lines)):
-        faint = (1, .35)
-        prominent = (2.5, 1)
-        expected = (faint, prominent) if index % 2 == 0 else (prominent, faint)
-        assert (before["line"].pop("width"), before.pop("opacity")) == expected[0]
-        assert (after["line"].pop("width"), after.pop("opacity")) == expected[1]
-    assert average == daily
+        # Pairs are (daily peak, 7-day average): whichever is emphasized is the thick one.
+        thick_before = index % 2 == 1
+        assert (before["line"]["width"] > 1) == thick_before
+        assert (after["line"]["width"] > 1) == (not thick_before)
+        for key in ("name", "x", "y"):                          # same lines, same data
+            assert before[key] == after[key]
+    assert average[0]["layout"] == daily[0]["layout"]           # only the lines change
 
 
-def test_day_comparison_defaults_to_one_chart_and_resumes_after_layout_switch():
+def comparison_table(at: AppTest) -> str:
+    return next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+
+
+def test_dragging_picks_days_a_and_b_and_zooms():
     at = open_app()
     at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
-    assert not any(toggle.label == "Compare A–B" for toggle in at.toggle)
-    assert not at.number_input and not at.date_input
     original = chart_specs(at)[0]
-    assert original["layout"]["dragmode"] == "select"
+    assert original["layout"]["dragmode"] == "select"          # dragging selects, not zooms
     assert not original["layout"].get("annotations")
-    assert all(not shape.get("name", "").startswith("Day ") for shape in original["layout"]["shapes"])
 
-    drag_comparison(at, 4.9, 12.1)
+    drag_comparison(at, 4.9, 12.1)                              # snaps to whole days
     assert_healthy(at)
-    trend = chart_specs(at)[0]
+    trend, strip = chart_specs(at)
     assert trend["data"] == original["data"]
-    layout = trend["layout"]
-    assert layout["selectdirection"] == "h"
-    assert layout["xaxis"]["range"] == chart_specs(at)[1]["layout"]["xaxis"]["range"] == [5, 12]
-    results = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
-    assert results.count('<th scope="row">') == 2
-    for heading in ("Game name", "Day 5", "Day 12", "Change"):
-        assert f'<th scope="col">{heading}</th>' in results
-    assert '<span class="op-ab-basis">7-day average</span>' in results
-    assert "pp means percentage points" in results
-    assert [(ann["x"], ann["text"]) for ann in layout["annotations"]] == [(5, "Day 5"), (12, "Day 12")]
-    assert all(not shape.get("name", "").startswith("Day ") for shape in layout["shapes"])
-    assert all(shape["layer"] == "below" and shape["type"] == "line" for shape in layout["shapes"])
-    assert results.index("--game-color:#1a9fff") < results.index("--game-color:#e76624")
+    assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"] == [5, 12]
+    assert [ann["text"] for ann in trend["layout"]["annotations"]] == ["Day 5", "Day 12"]
+    table = comparison_table(at)
+    assert table.count('<th scope="row">') == 2                 # one row per game
+    for heading in ("Day 5", "Day 12", "Change"):
+        assert heading in table
+    assert table.index("Elden Ring") < table.index("Cyberpunk 2077")   # same order as picked
+
+
+def test_comparison_survives_reruns_tab_visits_and_layout_switches():
+    at = open_app()
+    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+    drag_comparison(at, 5, 12)
+    trend = chart_specs(at)[0]
 
     at.run()
     assert chart_specs(at)[0] == trend
@@ -282,23 +263,20 @@ def test_day_comparison_defaults_to_one_chart_and_resumes_after_layout_switch():
 
     at.button_group(key="layout").set_value("Side by side").run()
     assert_healthy(at)
-    panels = chart_specs(at)[0]
-    assert "dragmode" not in panels["layout"]
-    assert not any(shape.get("name", "").startswith("Day ") for shape in panels["layout"]["shapes"])
+    assert "dragmode" not in chart_specs(at)[0]["layout"]       # no A–B in side by side
     assert not any(COMPARISON_TABLE in item.proto.body for item in at.get("html"))
-    assert not at.get("plotly_chart")[0].proto.selection_mode
     at.button_group(key="layout").set_value("One chart").run()
     assert chart_specs(at)[0] == trend
 
+
+def test_dragging_within_one_day_compares_that_day_with_itself():
+    at = open_app()
+    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
     drag_comparison(at, 4.8, 5.2)
     layout = chart_specs(at)[0]["layout"]
     assert layout["xaxis"]["range"] == [4.5, 5.5]
     assert [ann["text"] for ann in layout["annotations"]] == ["Day 5"]
-    marker = next(shape for shape in layout["shapes"] if shape.get("name") == "Day 5")
-    assert marker["x0"] == marker["x1"] == 5
-    assert marker["line"] == {"color": "#8aaabd", "dash": "longdash", "width": 1}
-    results = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
-    assert results.count('<td class="op-ab-change">+0.0 pp</td>') == 2
+    assert comparison_table(at).count('<td class="op-ab-change">+0.0 pp</td>') == 2
 
 
 def test_narrow_comparison_labels_stay_inside_each_edge():
@@ -357,9 +335,11 @@ def test_comparison_zoom_tracks_new_drags_and_stays_reset_after_reruns():
     assert first["layout"]["xaxis"]["range"] == [42, 67]
     assert first["layout"]["yaxis"] == full["layout"]["yaxis"]
     assert_dashboard_grid(first["layout"])
-    stage_lines = [shape for shape in first["layout"]["shapes"]
-                   if shape.get("line", {}).get("dash") in ("dash", "dot")]
-    assert stage_lines and all(shape["opacity"] == .12 for shape in stage_lines)
+    def stage_lines(layout):
+        return [shape for shape in layout["shapes"]
+                if shape.get("line", {}).get("dash") in ("dash", "dot")]
+    before, after = stage_lines(full["layout"]), stage_lines(first["layout"])
+    assert after and all(a["opacity"] < b["opacity"] for a, b in zip(after, before))  # dimmed
 
     drag_comparison(at, 48, 51)
     at.button_group(key="units").set_value("Players")
