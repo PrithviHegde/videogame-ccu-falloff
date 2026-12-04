@@ -49,9 +49,13 @@ def test_default_view_one_game_180_days():
 def test_comparing_all_games_both_layouts():
     at = open_app(clear_filters=True)
     at.multiselect(key="games").set_value(ALL_GAMES).run()
-    assert_healthy(at)
-    at.button_group(key="layout").set_value("Side by side").run()
-    assert_healthy(at)
+    for layout in ("One chart", "Side by side"):
+        at.button_group(key="layout").set_value(layout).run()
+        assert_healthy(at)
+        for chart in at.get("plotly_chart"):
+            config = json.loads(chart.proto.config)
+            assert config["displayModeBar"] is False
+            assert config["doubleClick"] == "reset"
 
 
 def test_long_game_name_stays_compact_in_comparisons():

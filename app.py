@@ -1354,7 +1354,7 @@ with st.container(border=True, key="chart_box"):
             ".st-key-chart_box .st-key-trend .plot-container.plot-container"
             "{height:100%!important}</style>")
 
-    config = {"displaylogo": False, "responsive": True}
+    config = {"displayModeBar": False, "doubleClick": "reset", "responsive": True}
     if layout == "One chart":
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
         figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
@@ -1378,7 +1378,6 @@ with st.container(border=True, key="chart_box"):
         dim_stage_markers(figure)
         add_comparison_markers(figure, endpoints)
         figure.update_layout(dragmode="select", selectdirection="h")
-        config["modeBarButtonsToRemove"] = ["zoom2d", "pan2d"]
         st.plotly_chart(figure, width="stretch", config=config, key="trend",
                         selection_mode="box", on_select=partial(store_comparison_selection, axis, bounds))
     else:
