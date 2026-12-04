@@ -1,38 +1,42 @@
-"""Clicking a line: one game swaps its daily and 7-day lines; several games
-bring the clicked game into focus and fade the others."""
+"""With several games on one chart, clicking a game's line brings it into focus
+and fades the others. (One game: lines aren't clickable.)"""
 import json
 from pathlib import Path
 
+import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
 ELDEN, CYBERPUNK, WUKONG = 1245620, 1091500, 2358720
 
 
-def chart(at: AppTest):
+def chart(at: AppTest) -> dict:
     """The line chart's figure, as Plotly JSON."""
-    return json.loads(next(e for e in at.get("plotly_chart")).proto.spec)
+    return json.loads(next(iter(at.get("plotly_chart"))).proto.spec)
 
 
 def lines(fig: dict) -> dict:
-    """Line traces by customdata tag -> (width, opacity)."""
+    """Clickable line traces by AppID -> (width, opacity)."""
     return {t["customdata"][0]: (t["line"]["width"], t.get("opacity", 1))
-            for t in fig["data"] if t.get("customdata") and len(t["customdata"]) > 1}
+            for t in fig["data"] if t.get("type") == "scatter" and len(t.get("customdata", [])) > 1}
 
 
-def test_one_game_daily_line_comes_to_front():
+def open_with(games: list[int]) -> AppTest:
     at = AppTest.from_file(APP_FILE, default_timeout=120).run()
-    assert lines(chart(at)) == {"daily": (1, .35), "average": (2.5, 1)}
-    at.session_state["front"] = "daily"
-    at.run()
-    assert lines(chart(at)) == {"daily": (2.5, 1), "average": (1, .35)}
-    assert chart(at)["data"][-1]["customdata"][0] == "daily"     # drawn on top
+    at.multiselect(key="games").set_value(games).run()
+    return at
+
+
+def test_one_game_lines_are_not_clickable():
+    at = AppTest.from_file(APP_FILE, default_timeout=120).run()
+    assert lines(chart(at)) == {}
+    assert not any(t.get("customdata") == ["background"] for t in chart(at)["data"])
 
 
 def test_several_games_focus_one():
-    at = AppTest.from_file(APP_FILE, default_timeout=120).run()
-    at.multiselect(key="games").set_value([ELDEN, CYBERPUNK, WUKONG]).run()
+    at = open_with([ELDEN, CYBERPUNK, WUKONG])
     assert {w for w, _ in lines(chart(at)).values()} == {2.5}
+    assert chart(at)["data"][0]["customdata"] == ["background"]   # click catcher, behind the lines
     at.session_state["focus"] = CYBERPUNK
     at.run()
     looks = lines(chart(at))
@@ -42,10 +46,18 @@ def test_several_games_focus_one():
 
 
 def test_focus_cleared_when_that_game_is_removed():
-    at = AppTest.from_file(APP_FILE, default_timeout=120).run()
-    at.multiselect(key="games").set_value([ELDEN, CYBERPUNK, WUKONG]).run()
+    at = open_with([ELDEN, CYBERPUNK, WUKONG])
     at.session_state["focus"] = CYBERPUNK
     at.run()
     at.multiselect(key="games").set_value([ELDEN, WUKONG]).run()
     assert at.session_state["focus"] is None
     assert {w for w, _ in lines(chart(at)).values()} == {2.5}
+
+
+def test_players_axis_not_stretched_by_click_catcher():
+    at = open_with([ELDEN, CYBERPUNK])
+    at.button_group(key="units").set_value("Players").run()
+    top = chart(at)["layout"]["yaxis"]["range"][1]
+    data = pd.read_parquet(Path(APP_FILE).parent / "processed" / "launch_daily.parquet")
+    peak = data.loc[data["appid"].isin([ELDEN, CYBERPUNK]), "players"].max()
+    assert 1.0 < top / peak < 1.1                            # the higher peak + 5%

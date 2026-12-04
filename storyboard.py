@@ -23,7 +23,7 @@ EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
 EVENT_WINDOW = 7          # days compared before and after an event
 EVENT_MIN_DAYS = 4        # days with data needed on each side
 CHART_HEIGHT = 440
-CHART_CONFIG = {"displaylogo": False, "responsive": True}
+CHART_CONFIG = {"displayModeBar": False, "responsive": True}   # no toolbar, as on the dashboard
 
 
 @dataclass
