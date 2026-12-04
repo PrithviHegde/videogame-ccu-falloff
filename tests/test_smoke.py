@@ -226,6 +226,14 @@ def comparison_table(at: AppTest) -> str:
     return next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
 
 
+def test_no_comparison_until_you_drag():
+    at = open_app()                                             # one game
+    assert not any(COMPARISON_TABLE in node.proto.body for node in at.get("html"))
+    texts = [ann["text"] for ann in chart_specs(at)[0]["layout"].get("annotations", [])]
+    assert any("FALLOFF" in text for text in texts)             # stage text on the chart
+    assert chart_specs(at)[0]["layout"]["dragmode"] == "select"  # but dragging is ready
+
+
 def test_dragging_picks_days_a_and_b_and_zooms():
     at = open_app()
     at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
@@ -297,7 +305,7 @@ def test_narrow_comparison_labels_stay_inside_each_edge():
         comparison_event(at, "reset", True)
         layout = chart_specs(at)[0]["layout"]
         assert layout["xaxis"]["range"] == [-1, 180]
-        assert not layout.get("annotations")
+        assert layout.get("annotations") == original["layout"].get("annotations")  # stage text back
         assert layout["shapes"] == original["layout"]["shapes"]
         assert layout["shapes"][:len(stage_bands)] == stage_bands
         assert [shape for shape in layout["shapes"] if shape["type"] == "rect"] == stage_bands
@@ -339,7 +347,7 @@ def test_comparison_zoom_tracks_new_drags_and_stays_reset_after_reruns():
         return [shape for shape in layout["shapes"]
                 if shape.get("line", {}).get("dash") in ("dash", "dot")]
     before, after = stage_lines(full["layout"]), stage_lines(first["layout"])
-    assert after and all(a["opacity"] < b["opacity"] for a, b in zip(after, before))  # dimmed
+    assert after and all(a["opacity"] < b.get("opacity", 1) for a, b in zip(after, before))  # dimmed
 
     drag_comparison(at, 48, 51)
     at.button_group(key="units").set_value("Players")
@@ -347,19 +355,19 @@ def test_comparison_zoom_tracks_new_drags_and_stays_reset_after_reruns():
     zoomed = chart_specs(at)[0]["layout"]
     assert zoomed["xaxis"]["range"] == [48, 51]
     table_before = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
-    assert "Drag to compare and zoom · Double-click to reset." in table_before
+    assert "Double-click to reset" in table_before
 
-    comparison_event(at, "reset", True)
+    comparison_event(at, "reset", True)                         # double-click: comparison gone
     assert_healthy(at)
     full_players = chart_specs(at)[0]["layout"]
     assert full_players["xaxis"]["range"] == [-1, 180]
     assert zoomed["yaxis"] == full_players["yaxis"]
-    assert table_before in [node.proto.body for node in at.get("html")]
+    assert not any(COMPARISON_TABLE in node.proto.body for node in at.get("html"))
     at.button_group(key="units").set_value("% of peak").run()
     reset = chart_specs(at)[0]["layout"]
     assert reset["xaxis"]["range"] == [-1, 180]
     assert reset["yaxis"]["range"] == [0, 105]
-    assert not reset.get("annotations")
+    assert reset.get("annotations") == full["layout"].get("annotations")
     assert reset["shapes"] == full["layout"]["shapes"]
 
 

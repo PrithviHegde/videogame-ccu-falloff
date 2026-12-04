@@ -15,7 +15,7 @@ at the same time (concurrent players), NOT unique users or retention.
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -1085,12 +1085,11 @@ def comparison_bounds(data: pd.DataFrame, axis: str, days: int) -> tuple[int | d
 
 
 def store_comparison_selection(axis: str, bounds: tuple[int | date, int | date]) -> None:
-    """Update the comparison and zoom only for a new drag event."""
+    """A drag across the chart: compare its two edges (days A and B) and zoom in."""
     state = st.session_state
     endpoints = comparison_box_range({"x": state["trend"]["interval"]}, axis, bounds)
     if endpoints is not None:
-        state["comparison_ranges"][axis] = endpoints
-        state.setdefault("comparison_zoom_axes", set()).add(axis)
+        state.setdefault("comparison_ranges", {})[axis] = endpoints
 
 
 def on_focus(target) -> None:
@@ -1117,7 +1116,8 @@ def focus_from_strip() -> None:
 
 
 def reset_comparison_zoom(axis: str) -> None:
-    st.session_state["comparison_zoom_axes"].discard(axis)
+    """A double-click: drop the comparison and zoom back out."""
+    st.session_state.setdefault("comparison_ranges", {}).pop(axis, None)
 
 
 def zoom_comparison(figure: go.Figure, endpoints: tuple[int | date, int | date]) -> None:
@@ -1133,15 +1133,15 @@ def zoom_comparison(figure: go.Figure, endpoints: tuple[int | date, int | date])
     figure.update_xaxes(range=[a, b])
 
 
-def comparison_range(axis: str, days: int, bounds: tuple[int | date, int | date]
-                     ) -> tuple[int | date, int | date]:
-    """Keep each axis's interval within the current chart window."""
-    lower, upper = bounds
-    offset = min(30, days - 1)
-    default_b = min(upper, lower + timedelta(days=offset)) if axis == CALENDAR else offset
-
+def comparison_range(axis: str, bounds: tuple[int | date, int | date]
+                     ) -> tuple[int | date, int | date] | None:
+    """Days A and B of the comparison on this axis, kept within the chart window;
+    None until the user drags across the chart (there's no default comparison)."""
     saved = st.session_state.setdefault("comparison_ranges", {})
-    a, b = saved.get(axis, (lower, default_b))
+    if axis not in saved:
+        return None
+    lower, upper = bounds
+    a, b = saved[axis]
     saved[axis] = (min(upper, max(lower, a)), min(upper, max(lower, b)))
     return saved[axis]
 
@@ -1468,14 +1468,19 @@ with st.container(border=True, key="chart_box"):
     with info_col.popover("Info", icon=":material/info:", type="tertiary",
                           help="What do the stages mean?"):
         st.markdown(DEFINITIONS)
+    # A–B comparison (One chart only): none until the user drags across the chart;
+    # then a table of days A and B above it, and the chart zooms to them.
     endpoints = None
     if layout == "One chart":
         selected = data.loc[data["appid"].isin(ids)]
         bounds = comparison_bounds(selected, axis, days)
-        endpoints = comparison_range(axis, days, bounds)
-        result = compare_activity(selected, ids, axis, endpoints, units, curve)
+        endpoints = comparison_range(axis, bounds)
         release_date = selected.loc[selected["day"].eq(0), "date"].min().date() if axis == CALENDAR else None
-        show_comparison(result, names, colors, endpoints, units, curve, release_date)
+        if endpoints is not None:
+            result = compare_activity(selected, ids, axis, endpoints, units, curve)
+            show_comparison(result, names, colors, endpoints, units, curve, release_date)
+        else:
+            st.html('<p class="op-ab-hint">Drag across the chart to compare two days.</p>')
 
     # Keep the original chart minimums and account for the single-game toolbar.
     strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
@@ -1483,6 +1488,8 @@ with st.container(border=True, key="chart_box"):
              else CHART_TOP_SEVERAL + (strip_height(ids) if strip else 0))
     if endpoints is not None:
         above += 94 + 26 * len(ids)
+    elif layout == "One chart":
+        above += 24                                  # the "drag to compare" hint
     least = CHART_MIN_HEIGHT if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2)
     height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
@@ -1492,7 +1499,10 @@ with st.container(border=True, key="chart_box"):
             ".st-key-chart_box .st-key-trend .stFullScreenFrame.stFullScreenFrame,"
             ".st-key-chart_box .st-key-trend .stPlotlyChart.stPlotlyChart,"
             ".st-key-chart_box .st-key-trend .js-plotly-plot.js-plotly-plot,"
-            ".st-key-chart_box .st-key-trend .plot-container.plot-container"
+            ".st-key-chart_box .st-key-trend .plot-container.plot-container,"
+            # The comparison chart sits in two unnamed wrappers inside the component;
+            # without a height they collapse and the chart stops at its 300px minimum.
+            ".st-key-chart_box .st-key-trend .stBidiComponent div:has(.op-comparison-plot)"
             "{height:100%!important}</style>")
 
     config = {"displayModeBar": False, "doubleClick": "reset", "responsive": True}
@@ -1503,7 +1513,9 @@ with st.container(border=True, key="chart_box"):
     if layout == "One chart":
         left = strip_left_margin(ids, names, comparison_labels) if strip else None
         figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
-                             labels=comparison_labels, curve=curve, show_stage_labels=endpoints is None,
+                             labels=comparison_labels, curve=curve,
+                             # Stage text sits where the A–B day labels go when zoomed.
+                             show_stage_labels=endpoints is None,
                              focus=focus, clickable=several)
         if len(ids) == 1:
             # Reserve the same space for ticks and titles in both time-axis modes.
@@ -1534,11 +1546,10 @@ with st.container(border=True, key="chart_box"):
     # Override the shared chart styling here so Data Story keeps its own grid.
     figure.update_xaxes(showgrid=False)
     figure.update_yaxes(showgrid=True, gridcolor="rgba(143,152,160,.15)", gridwidth=.5)
-    if endpoints is not None:
-        zoomed = axis in state.get("comparison_zoom_axes", ())
-        stage_opacity = .12 if zoomed else .25
-        dim_stage_markers(figure, stage_opacity)
+    zoomed = endpoints is not None
+    if layout == "One chart":
         if zoomed:
+            dim_stage_markers(figure, .12)
             zoom_comparison(figure, endpoints)
             label_comparison_zoom(figure, endpoints, release_date)
         figure.update_layout(dragmode="select", selectdirection="h")
@@ -1552,8 +1563,8 @@ with st.container(border=True, key="chart_box"):
         strip_figure = stage_strip(data, ids, stages, names, colors, days, left,
                                    labels=comparison_labels, focus=focus)
         strip_figure.update_layout(dragmode=False)   # bars are for clicking, not zooming
-        if endpoints is not None:
-            dim_stage_markers(strip_figure, stage_opacity)
+        if zoomed:
+            dim_stage_markers(strip_figure, .12)
             strip_figure.update_xaxes(range=figure.layout.xaxis.range)
         # Clicking a bar focuses its game too. Clicks select a point (no box or
         # lasso, so dragging still zooms).
