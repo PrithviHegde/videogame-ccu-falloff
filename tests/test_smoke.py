@@ -13,6 +13,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
+COMPARISON_TABLE = '<table class="op-ab-results">'
 
 
 def assert_healthy(at: AppTest) -> None:
@@ -36,6 +37,41 @@ def radio(at: AppTest, label: str):
 def open_app(clear_filters: bool = False) -> AppTest:
     # Filters start open; clear_filters is kept so older tests read the same.
     return AppTest.from_file(APP_FILE, default_timeout=120).run()
+
+
+def chart_payloads(at: AppTest) -> list[dict]:
+    return [
+        json.loads(node.proto.json) if node.type == "bidi_component" else
+        {"figure": json.loads(node.proto.spec), "config": json.loads(node.proto.config)}
+        for node in at if node.type in ("bidi_component", "plotly_chart")
+    ]
+
+
+def chart_specs(at: AppTest) -> list[dict]:
+    return [payload["figure"] for payload in chart_payloads(at)]
+
+
+def assert_dashboard_grid(layout: dict) -> None:
+    for name, axis in layout.items():
+        if name.startswith("xaxis"):
+            assert axis["showgrid"] is False
+        if name.startswith("yaxis"):
+            assert axis["showgrid"] is True
+            assert axis["gridcolor"] == "rgba(143,152,160,.15)"
+            assert axis["gridwidth"] == .5
+
+
+def comparison_event(at: AppTest, event: str, value) -> None:
+    # AppTest has no browser interaction API for custom components.
+    chart = at.get("bidi_component")[0].proto
+    widgets = at._tree.get_widget_states()
+    widgets.widgets.add(id=f"$$STREAMLIT_INTERNAL_KEY_{chart.id}__events",
+                        json_trigger_value=json.dumps([{"event": event, "value": value}]))
+    at._run(widgets)
+
+
+def drag_comparison(at: AppTest, start: float | str, end: float | str) -> None:
+    comparison_event(at, "interval", [start, end])
 
 
 # AppIDs in processed/launch_daily.parquet, in build_launch_data.GAMES order.
@@ -63,8 +99,9 @@ def test_comparing_all_games_both_layouts():
     for layout in ("One chart", "Side by side"):
         at.button_group(key="layout").set_value(layout).run()
         assert_healthy(at)
-        for chart in at.get("plotly_chart"):
-            config = json.loads(chart.proto.config)
+        assert_dashboard_grid(chart_specs(at)[0]["layout"])
+        for chart in chart_payloads(at):
+            config = chart["config"]
             assert config["displayModeBar"] is False
             assert config["doubleClick"] == "reset"
 
@@ -75,7 +112,7 @@ def test_long_game_name_stays_compact_in_comparisons():
     assert_healthy(at)
     name = "The Elder Scrolls IV: Oblivion Remastered"
     wrapped = "The Elder Scrolls IV:<br>Oblivion Remastered"
-    trend, strip = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    trend, strip = chart_specs(at)
     assert trend["layout"]["margin"]["l"] == strip["layout"]["margin"]["l"] <= 180
     assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"]
     assert any(label.startswith(wrapped) for label in strip["layout"]["yaxis"]["ticktext"])
@@ -89,7 +126,7 @@ def test_long_game_name_stays_compact_in_comparisons():
     at.multiselect(key="games").set_value([*ALL_GAMES[:2], 72850, 2623190]).run()
     at.button_group(key="layout").set_value("Side by side").run()
     assert_healthy(at)
-    panels = json.loads(at.get("plotly_chart")[0].proto.spec)
+    panels = chart_specs(at)[0]
     layout = panels["layout"]
     titles = layout["annotations"][::3]
     narrow_titles = layout["annotations"][1::3]
@@ -107,8 +144,10 @@ def test_long_game_name_stays_compact_in_comparisons():
         assert summary["x"] == 1 and summary["xanchor"] == "right"
         assert title["yshift"] == summary["yshift"] < narrow_title["yshift"]
         assert narrow_title["opacity"] == 0
+        assert title["font"]["size"] == 20
+        assert narrow_title["font"]["size"] == summary["font"]["size"] == 16
     assert any("color:#f08c5c;font-weight:600" in ann["text"] and
-               "color:#8f98a0;font-size:12px" in ann["text"] and " days</span>" in ann["text"]
+               "color:#8f98a0;font-size:13px" in ann["text"] and " days</span>" in ann["text"]
                for ann in summaries)
 
     for axis in ("x", "y"):
@@ -126,12 +165,12 @@ def test_single_game_time_axes_use_the_same_plot_margins(units, days):
     at.button_group(key="units").set_value(units)
     at.slider(key="days").set_value(days)
     at.run()
-    release = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]
+    release = chart_specs(at)[0]["layout"]
 
     at.button_group(key="axis").set_value("Calendar date").run()
     assert_healthy(at)
     assert at.button_group(key="axis").value == "Calendar date"
-    calendar = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]
+    calendar = chart_specs(at)[0]["layout"]
     assert release["margin"] == calendar["margin"]
     assert release["margin"]["autoexpand"] is False
     assert release["xaxis"]["title"]["text"] == "Days since release"
@@ -144,15 +183,12 @@ def test_single_game_time_axes_use_the_same_plot_margins(units, days):
 def test_calendar_axis_resets_when_adding_games_and_stays_reset_when_removing_them():
     at = open_app()
     at.button_group(key="axis").set_value("Calendar date").run()
-    at.toggle(key="compare_ab").set_value(True).run()
-    assert at.date_input
+    drag_comparison(at, "2022-02-28", "2022-03-13")
 
     at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
     assert_healthy(at)
     assert_calendar_unavailable(at)
-    assert not at.date_input
-    assert at.number_input(key="compare_day_a")
-    trend, strip = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    trend, strip = chart_specs(at)
     assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"] == [-1, 180]
 
     at.multiselect(key="games").set_value(ALL_GAMES[:1]).run()
@@ -164,7 +200,8 @@ def test_calendar_axis_resets_when_adding_games_and_stays_reset_when_removing_th
     at.button_group(key="axis").set_value("Calendar date").run()
     assert_healthy(at)
     assert at.button_group(key="axis").value == "Calendar date"
-    assert at.date_input
+    chart = chart_specs(at)[0]
+    assert [ann["text"] for ann in chart["layout"]["annotations"]] == ["Day 4", "Day 17"]
 
 
 @pytest.mark.parametrize(("layout", "axis", "game_count"), [
@@ -182,11 +219,11 @@ def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
         at.button_group(key="layout").set_value(layout).run()
     assert_healthy(at)
     assert at.button_group(key="curve").value == "7-day average"
-    average = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    average = chart_specs(at)
 
     at.button_group(key="curve").set_value("Daily peak").run()
     assert_healthy(at)
-    daily = [json.loads(chart.proto.spec) for chart in at.get("plotly_chart")]
+    daily = chart_specs(at)
     average_lines = [trace for trace in average[0]["data"] if trace["mode"] == "lines"]
     daily_lines = [trace for trace in daily[0]["data"] if trace["mode"] == "lines"]
     assert len(average_lines) == len(daily_lines) == game_count * 2
@@ -206,89 +243,86 @@ def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
     assert average == daily
 
 
-def test_optional_day_comparison_preserves_chart_data_and_marks_each_panel():
+def test_day_comparison_defaults_to_one_chart_and_resumes_after_layout_switch():
     at = open_app()
     at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
-    assert not at.toggle(key="compare_ab").value
-    assert not any("op-ab-results" in node.proto.body and "<li" in node.proto.body for node in at.get("html"))
-    chart, strip = [json.loads(item.proto.spec) for item in at.get("plotly_chart")]
+    assert not any(toggle.label == "Compare A–B" for toggle in at.toggle)
+    assert not at.number_input and not at.date_input
+    original = chart_specs(at)[0]
+    assert original["layout"]["dragmode"] == "select"
+    assert [ann["text"] for ann in original["layout"]["annotations"]] == ["Day 0", "Day 30"]
 
-    at.toggle(key="compare_ab").set_value(True).run()
-    at.number_input(key="compare_day_a").set_value(5)
-    at.number_input(key="compare_day_b").set_value(12)
-    at.run()
+    drag_comparison(at, 4.9, 12.1)
     assert_healthy(at)
-    comparison_chart, comparison_strip = [json.loads(item.proto.spec) for item in at.get("plotly_chart")]
-    assert comparison_chart["data"] == chart["data"]
-    for softened, original in zip(comparison_strip["layout"]["shapes"], strip["layout"]["shapes"]):
-        assert softened["opacity"] < original["opacity"]
-        softened["opacity"] = original["opacity"]
-    assert comparison_strip == strip
-    results = next(node.proto.body for node in at.get("html") if "<ul class=\"op-ab-results\"" in node.proto.body)
-    assert results.count("<li ") == 2
-    assert " pp" in results
-    assert chart["layout"].get("dragmode") is None
-    assert comparison_chart["layout"]["dragmode"] == "select"
-    assert comparison_chart["layout"]["selectdirection"] == "h"
-    assert 'class="op-ab-interval">Day 5 → Day 12</h2>' in results
+    trend = chart_specs(at)[0]
+    assert trend["data"] == original["data"]
+    layout = trend["layout"]
+    assert layout["selectdirection"] == "h"
+    assert layout["xaxis"]["range"] == chart_specs(at)[1]["layout"]["xaxis"]["range"] == [5, 12]
+    results = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+    assert results.count('<th scope="row">') == 2
+    for heading in ("Game name", "Day 5", "Day 12", "Change"):
+        assert f'<th scope="col">{heading}</th>' in results
     assert '<span class="op-ab-basis">7-day average</span>' in results
-    assert '<div class="op-ab-tooltip">Change is B − A. pp means percentage points.' in results
-    assert all(shape["opacity"] == .25 for shape in comparison_chart["layout"]["shapes"]
-               if shape.get("line", {}).get("dash") == "dot")
-    shade, *markers = comparison_chart["layout"]["shapes"][len(chart["layout"]["shapes"]):]
-    assert (shade["type"], shade["x0"], shade["x1"], shade["layer"]) == ("rect", 5, 12, "below")
-    assert [(shape["x0"], shape["name"]) for shape in markers] == [(5, "A"), (12, "B")]
-    assert all(shape["layer"] == "below" and shape["line"]["dash"] == "solid" for shape in markers)
+    assert "pp means percentage points" in results
+    markers = [shape for shape in layout["shapes"] if shape.get("name", "").startswith("Day ")]
+    assert [(shape["x0"], shape["name"]) for shape in markers] == [(5, "Day 5"), (12, "Day 12")]
+    assert all(shape["layer"] == "below" and shape["type"] == "line" for shape in layout["shapes"])
+    assert all(shape["line"] == {"color": "#8aaabd", "dash": "longdash", "width": 1} for shape in markers)
     assert results.index("--game-color:#1a9fff") < results.index("--game-color:#e76624")
 
-    at.button_group(key="layout").set_value("Side by side").run()
-    at.number_input(key="compare_day_b").set_value(5).run()
-    assert_healthy(at)
-    panels = json.loads(at.get("plotly_chart")[0].proto.spec)
-    markers = [shape for shape in panels["layout"]["shapes"] if shape.get("name") == "A/B"]
-    assert {(shape["xref"], shape["x0"], shape["name"]) for shape in markers} == {
-        ("x", 5, "A/B"), ("x2", 5, "A/B"),
-    }
-    results = next(node.proto.body for node in at.get("html") if "<ul class=\"op-ab-results\"" in node.proto.body)
-    assert results.count("+0.0 pp") == 2
-
+    at.run()
+    assert chart_specs(at)[0] == trend
     at.session_state["view"] = "Data Story"
     at.run()
-    assert not at.toggle
     at.session_state["view"] = "Interactive"
     at.run()
     assert_healthy(at)
-    assert at.toggle(key="compare_ab").value
-    assert at.number_input(key="compare_day_b").value == 5
-    at.toggle(key="compare_ab").set_value(False).run()
-    assert not any("<ul class=\"op-ab-results\"" in node.proto.body for node in at.get("html"))
+    assert chart_specs(at)[0] == trend
+
+    at.button_group(key="layout").set_value("Side by side").run()
+    assert_healthy(at)
+    panels = chart_specs(at)[0]
+    assert "dragmode" not in panels["layout"]
+    assert not any(shape.get("name", "").startswith("Day ") for shape in panels["layout"]["shapes"])
+    assert not any(COMPARISON_TABLE in item.proto.body for item in at.get("html"))
+    assert not at.get("plotly_chart")[0].proto.selection_mode
     at.button_group(key="layout").set_value("One chart").run()
-    assert [json.loads(item.proto.spec) for item in at.get("plotly_chart")] == [chart, strip]
+    assert chart_specs(at)[0] == trend
+
+    drag_comparison(at, 4.8, 5.2)
+    layout = chart_specs(at)[0]["layout"]
+    assert layout["xaxis"]["range"] == [4.5, 5.5]
+    assert [ann["text"] for ann in layout["annotations"]] == ["Day 5"]
+    results = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+    assert results.count('<td class="op-ab-change">+0.0 pp</td>') == 2
 
 
 def test_narrow_comparison_labels_stay_inside_each_edge():
     at = open_app()
     at.button_group(key="units").set_value("Players")
     at.button_group(key="curve").set_value("Daily peak").run()
-    original = json.loads(at.get("plotly_chart")[0].proto.spec)
-    assert any("FALLOFF" in ann["text"] for ann in original["layout"]["annotations"])
+    original = chart_specs(at)[0]
     stage_bands = [shape for shape in original["layout"]["shapes"] if shape["type"] == "rect"]
-    at.toggle(key="compare_ab").set_value(True).run()
+    assert stage_bands
     for a, b, anchor in [(0, 1, "left"), (178, 179, "right")]:
-        at.number_input(key="compare_day_a").set_value(a)
-        at.number_input(key="compare_day_b").set_value(b)
-        at.run()
+        drag_comparison(at, a, b)
         assert_healthy(at)
-        layout = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]
+        zoomed = chart_specs(at)[0]["layout"]
+        assert zoomed["xaxis"]["range"] == [a, b]
+        assert [ann["text"] for ann in zoomed["annotations"]] == [f"Day {a}", f"Day {b}"]
+        assert [ann["xanchor"] for ann in zoomed["annotations"]] == ["left", "right"]
+        comparison_event(at, "reset", True)
+        layout = chart_specs(at)[0]["layout"]
+        assert layout["xaxis"]["range"] == [-1, 180]
         labels = layout["annotations"]
         assert [(ann["text"], ann["x"], ann["xanchor"]) for ann in labels] == [
-            ("A", a, anchor), ("B", b, anchor),
+            (f"Day {a}", a, anchor), (f"Day {b}", b, anchor),
         ]
         assert labels[0]["yshift"] > labels[1]["yshift"]
         assert all(ann["y"] == 1 and ann["yanchor"] == "top" for ann in labels)
         assert layout["shapes"][:len(stage_bands)] == stage_bands
-    at.toggle(key="compare_ab").set_value(False).run()
-    assert json.loads(at.get("plotly_chart")[0].proto.spec) == original
+        assert [shape for shape in layout["shapes"] if shape["type"] == "rect"] == stage_bands
 
 
 def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
@@ -297,49 +331,80 @@ def test_calendar_comparison_uses_exact_dates_and_daily_ccu():
     at.button_group(key="units").set_value("Players")
     at.button_group(key="curve").set_value("Daily peak")
     at.run()
-    at.toggle(key="compare_ab").set_value(True).run()
-    at.date_input(key="compare_date_a").set_value(date(2022, 2, 24))
-    at.date_input(key="compare_date_b").set_value(date(2022, 2, 25))
-    at.run()
+    drag_comparison(at, "2022-02-23 21:00", "2022-02-25 08:00")
     assert_healthy(at)
-    result = next(node.proto.body for node in at.get("html") if "<ul class=\"op-ab-results\"" in node.proto.body)
-    assert "CCU (" in result and "%)" in result
-    assert result.count("<li ") == 1
-    assert '<strong>Elden Ring</strong><span class="op-ab-values">—' not in result
-    assert 'class="op-ab-interval">2022-02-24 → 2022-02-25</h2>' in result
+    assert at.session_state["comparison_ranges"]["Calendar date"] == (date(2022, 2, 24), date(2022, 2, 25))
+    result = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+    assert '<th scope="col">Change</th>' in result and " CCU (" in result and "%)" in result
+    assert result.count('<th scope="row">') == 1
+    assert '<th scope="row">Elden Ring</th><td>—' not in result
+    for day, point in enumerate(("2022-02-24", "2022-02-25")):
+        assert f'<th scope="col">Day {day}<small>{point}</small></th>' in result
     assert '<span class="op-ab-basis">Daily peak</span>' in result
-    chart = json.loads(at.get("plotly_chart")[0].proto.spec)
-    assert [shape["x0"] for shape in chart["layout"]["shapes"] if shape.get("name") in ("A", "B")] == [
-        "2022-02-24", "2022-02-25",
+    chart = chart_specs(at)[0]
+    assert chart["layout"]["xaxis"]["range"] == ["2022-02-24", "2022-02-25"]
+    assert [(shape["x0"], shape["name"]) for shape in chart["layout"]["shapes"]
+            if shape.get("name", "").startswith("Day ")] == [
+        ("2022-02-24", "Day 0"), ("2022-02-25", "Day 1"),
     ]
 
 
-def test_comparison_summary_is_above_chart_and_previews_large_selections():
+def test_comparison_zoom_tracks_new_drags_and_stays_reset_after_reruns():
     at = open_app()
-    at.toggle(key="compare_ab").set_value(True).run()
-    at.number_input(key="compare_day_a").set_value(85)
-    at.number_input(key="compare_day_b").set_value(105)
-    at.run()
+    full = chart_specs(at)[0]
+    drag_comparison(at, 42, 67)
+    first = chart_specs(at)[0]
+    assert first["data"] == full["data"]
+    assert first["layout"]["xaxis"]["range"] == [42, 67]
+    assert first["layout"]["yaxis"] == full["layout"]["yaxis"]
+    assert_dashboard_grid(first["layout"])
+    stage_lines = [shape for shape in first["layout"]["shapes"]
+                   if shape.get("line", {}).get("dash") in ("dash", "dot")]
+    assert stage_lines and all(shape["opacity"] == .12 for shape in stage_lines)
+
+    drag_comparison(at, 48, 51)
+    at.button_group(key="units").set_value("Players")
+    at.button_group(key="curve").set_value("Daily peak").run()
+    zoomed = chart_specs(at)[0]["layout"]
+    assert zoomed["xaxis"]["range"] == [48, 51]
+    table_before = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+    assert "Drag to compare and zoom · Double-click to reset." in table_before
+
+    comparison_event(at, "reset", True)
+    assert_healthy(at)
+    full_players = chart_specs(at)[0]["layout"]
+    assert full_players["xaxis"]["range"] == [-1, 180]
+    assert zoomed["yaxis"] == full_players["yaxis"]
+    assert table_before in [node.proto.body for node in at.get("html")]
+    at.button_group(key="units").set_value("% of peak").run()
+    reset = chart_specs(at)[0]["layout"]
+    assert reset["xaxis"]["range"] == [-1, 180]
+    assert reset["yaxis"]["range"] == [0, 105]
+    assert [annotation["text"] for annotation in reset["annotations"]] == ["Day 48", "Day 51"]
+
+
+def test_comparison_summary_is_above_chart_and_shows_all_games():
+    at = open_app()
+    drag_comparison(at, 85, 105)
     assert_healthy(at)
     nodes = list(at.main)
     result_index = next(i for i, node in enumerate(nodes)
-                        if node.type == "html" and '<ul class="op-ab-results"' in node.proto.body)
-    assert result_index < next(i for i, node in enumerate(nodes) if node.type == "plotly_chart")
+                        if node.type == "html" and COMPARISON_TABLE in node.proto.body)
+    assert result_index < next(i for i, node in enumerate(nodes) if node.type == "bidi_component")
     summary = nodes[result_index].proto.body
-    assert summary.count("<li ") == 1
-    assert 'class="op-ab-interval">Day 85 → Day 105</h2>' in summary
-    assert '</section><p class="op-ab-hint">' in summary
+    assert summary.count('<th scope="row">') == 1
+    assert '>Player Activity Comparison</h2>' in summary
+    assert '<th scope="col">Day 85</th>' in summary
+    assert '<th scope="col">Day 105</th>' in summary
+    assert '<td class="op-ab-change">−2.5 pp</td>' in summary
 
     games = [*ALL_GAMES, 1086940, 1716740, 2623190]
     for count in (3, 4, 8):
         at.multiselect(key="games").set_value(games[:count]).run()
         assert_healthy(at)
-        summary = next(node.proto.body for node in at.get("html") if '<ul class="op-ab-results"' in node.proto.body)
-        preview, _, more = summary.partition('<details class="op-ab-more">')
-        assert preview.count("<li ") == 3
-        assert more.count("<li ") == count - 3
-        if count > 3:
-            assert f"<summary>Show {count - 3} more result" in more
+        summary = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+        assert summary.count('<th scope="row">') == count
+        assert summary.split("<tbody>")[1].count("<details") == 0
 
 
 @pytest.mark.parametrize("games", [[], ALL_GAMES[1:2], ALL_GAMES[1:3]])
@@ -390,7 +455,7 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     assert at.button_group(key="curve").value == "Daily peak"
     if len(games) > 1:
         assert at.button_group(key="layout").value == "Side by side"
-    assert bool(at.get("plotly_chart")) == bool(games)
+    assert bool(chart_payloads(at)) == bool(games)
 
 
 def test_no_games_selected():
