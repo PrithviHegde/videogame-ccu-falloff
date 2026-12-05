@@ -43,6 +43,7 @@ class Ctx:
     colors: dict
     days: int
     events: pd.DataFrame | None = None
+    peaks: pd.DataFrame | None = None
 
     def name(self, appid: int) -> str:
         return self.names[appid]
@@ -72,6 +73,31 @@ def day_text(day: int) -> str:
 
 def date_text(d: pd.Timestamp) -> str:
     return f"{d:%b} {d.day}, {d.year}"
+
+
+def peak_line(game_name: str, p: Any, single_game: bool = False) -> str:
+    """One peak flag's bullet in a slide writeup."""
+    who = f"⚑ {p.label}" if single_game else f"⚑ {game_name} — {p.label}"
+    count = f" · {p.players:,.0f} players" if pd.notna(p.players) else ""
+    head = f"**{who}** ({day_text(int(p.day))}, {date_text(p.peak_date)}{count})"
+    link = f" [source]({p.source})" if str(p.source).startswith("http") else ""
+    if p.reason:
+        return f"{head}: {p.reason}{link}"
+    return f"{head}.{link}"
+
+
+def peak_highlights(c: Ctx, appids: list[int] | None = None) -> list[str]:
+    """Writeup bullets for any annotated peaks visible on the slide."""
+    if c.peaks is None or c.peaks.empty:
+        return []
+    shown = c.ids if appids is None else appids
+    sub = c.peaks.loc[c.peaks["appid"].isin(shown) & (c.peaks["day"] < c.days)]
+    if sub.empty:
+        return []
+    single = len(shown) == 1
+    order = {a: idx for idx, a in enumerate(shown)}
+    sub = sub.assign(_ord=sub["appid"].map(order)).sort_values(["_ord", "day"])
+    return [peak_line(c.name(int(p.appid)), p, single_game=single) for p in sub.itertuples()]
 
 
 # ------------------------------ events ------------------------------
@@ -149,7 +175,7 @@ def launches(c: Ctx) -> Slide:
     lib = c.lib
     ranked = sorted(c.ids, key=lambda i: -c.stages[i]["peak"])
     fig = lib.trend_chart(c.data, c.ids, c.stages, c.colors, c.names, lib.PLAYERS,
-                          lib.SINCE_RELEASE, c.days)
+                          lib.SINCE_RELEASE, c.days, peaks=c.peaks)
     fig.update_layout(height=CHART_HEIGHT)
     top = ranked[0]
     points = [f"**{c.name(top)}** had the biggest crowd: {c.stages[top]['peak']:,.0f} players "
@@ -163,6 +189,7 @@ def launches(c: Ctx) -> Slide:
             if c.stages[i]["peak_day"] >= lib.LAUNCH_WEEK]
     points.append(f"{join_names(late)} didn't reach their busiest day until after launch week."
                   if late else "Every game hit its busiest day within launch week (days 0–6).")
+    points += peak_highlights(c)
     body = writeup(
         "Each line is a game's 7-day average of its daily peak players (the most people playing "
         "at the same time), from release day to day 180. Bigger launches sit higher.", points)
@@ -174,7 +201,7 @@ def same_scale(c: Ctx) -> Slide:
     several = len(c.ids) > 1
     left = lib.strip_left_margin(c.ids, c.names) if several else None
     fig = lib.trend_chart(c.data, c.ids, c.stages, c.colors, c.names, lib.PCT,
-                          lib.SINCE_RELEASE, c.days, left)
+                          lib.SINCE_RELEASE, c.days, left, peaks=c.peaks)
     fig.update_layout(height=CHART_HEIGHT - (60 if several else 0))
     figs = [fig]
     if several:
@@ -189,6 +216,7 @@ def same_scale(c: Ctx) -> Slide:
     points.append(f"**{c.name(best)}** held on best: it ends at "
                   f"{lib.vs_launch_text(c.stages[best]['end_vs_launch'])}.")
     points += [f"**{c.name(i)}**: {lib.shape_summary(c.stages[i])}" for i in c.ids]
+    points += peak_highlights(c)
     body = writeup(
         "The same lines as % of each game's own busiest day, so big and small games share one "
         "scale. The bars underneath mark each game's stages on the same days axis: growth ↗, "
@@ -249,9 +277,10 @@ def settled(c: Ctx) -> Slide:
 def one_by_one(c: Ctx) -> Slide:
     lib = c.lib
     fig = lib.small_multiples(c.data, c.ids, c.stages, c.colors, c.names, lib.PLAYERS,
-                              lib.SINCE_RELEASE, c.days)
+                              lib.SINCE_RELEASE, c.days, peaks=c.peaks)
     points = [f"**{c.name(i)}**: peak {c.peak_text(i)} → settled ≈ "
               f"{lib.compact(c.stages[i]['settled'])}" for i in c.ids]
+    points += peak_highlights(c)
     body = writeup(
         "Each game on its own scale, in real player counts, with its stages shaded: growth (blue), "
         "falloff (red), settled (green). Note that the vertical scales differ from chart to chart.",
@@ -290,7 +319,7 @@ def game_events(c: Ctx, appid: int) -> Slide:
     lib = c.lib
     ev = c.events[c.events["appid"].eq(appid)]
     fig = lib.trend_chart(c.data, [appid], c.stages, c.colors, c.names, lib.PLAYERS,
-                          lib.SINCE_RELEASE, c.days)
+                          lib.SINCE_RELEASE, c.days, peaks=c.peaks)
     fig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=10, t=34, b=6))
     for n, e in enumerate(ev.itertuples(), 1):
         fig.add_shape(type="line", x0=e.day, x1=e.day, y0=0, y1=1, yref="paper",
@@ -299,6 +328,7 @@ def game_events(c: Ctx, appid: int) -> Slide:
                            text=f"<b>{n}</b>", font=dict(size=13, color=lib.INK),
                            hovertext=f"{e.title} ({date_text(e.date)})")
     points = [event_line(n, e) for n, e in enumerate(ev.itertuples(), 1)]
+    points += peak_highlights(c, [appid])
     points.append("Sales, weekends and news move player counts too, so this shows what happened "
                   "around each event, not proof that it caused the change.")
     body = writeup(
@@ -399,7 +429,9 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
         return
 
     colors = {a: lib.PALETTE[i % len(lib.PALETTE)] for i, a in enumerate(story.games)}
-    c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1)
+    raw_peaks = lib.load_peaks(lib.PEAKS_PATH.stat().st_mtime_ns if lib.PEAKS_PATH.is_file() else None)
+    peaks = lib.prepare_peaks(raw_peaks, data[data["appid"].isin(ids)], lib.REVIEWED)
+    c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1, peaks=peaks)
     if story.kind == RANKING:
         builders = ranking_slides(c)
     else:

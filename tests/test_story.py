@@ -17,6 +17,7 @@ from stories import EVENT_TYPES, EVENTS, RANKING, SOON, STORIES
 ROOT = Path(__file__).resolve().parent.parent
 APP_FILE = str(ROOT / "app.py")
 EVENTS_CSV = ROOT / "data" / "story_events.csv"
+PEAKS_CSV = ROOT / "data" / "peak_annotations.csv"
 
 
 # ---------------------------- event math and text ----------------------------
@@ -93,6 +94,23 @@ def test_event_rows_are_readable(events):
     assert not events.duplicated(["appid", "date", "title"]).any()
 
 
+def test_peak_annotation_rows_are_readable(app):
+    peaks = pd.read_csv(PEAKS_CSV)
+    assert "isHumanVerified" in peaks.columns, "peak_annotations.csv must include isHumanVerified"
+    assert "Looks Good?" not in peaks.columns
+    if peaks.empty:
+        return
+    assert set(peaks["appid"]) <= set(GAMES), "peak flag for a game missing from build_launch_data.GAMES"
+    assert peaks["label"].notna().all() and peaks["label"].astype(str).str.strip().ne("").all()
+    dates = peaks["date"].map(app.parse_peak_date)
+    days = pd.to_numeric(peaks["day"], errors="coerce")
+    has_when = dates.notna() | days.between(0, 179)
+    assert has_when.all(), f"each peak row needs a valid date or day (0-179):\n{peaks[~has_when]}"
+    src = peaks["source"].dropna().astype(str).str.strip()
+    src = src[src.ne("")]
+    assert src.str.startswith("http").all(), "non-empty source must be an http(s) URL"
+
+
 # --------------------------------- the page ---------------------------------
 
 def story_tab() -> AppTest:
@@ -163,3 +181,12 @@ def test_placeholder_story_has_no_pages():
     assert_healthy(at)
     assert at.info
     assert not [b for b in at.button if b.key.startswith("next_")]
+
+
+def test_story_shows_peak_flag_highlights():
+    at = story_tab()
+    at.button_group(key="story").set_value("free").run()
+    assert_healthy(at)
+    md = " ".join(m.value for m in at.markdown)
+    assert "⚑ Marvel Rivals — Season 1" in md
+    assert "⚑ Marvel Rivals — Season 2" in md

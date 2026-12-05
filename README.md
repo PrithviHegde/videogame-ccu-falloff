@@ -47,6 +47,7 @@ pytest                    # runs the tests (a few seconds)
 - **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). Order there is the order on the charts. A game that isn't in `processed/launch_daily.parquet` yet is listed as "waiting for player data" on the page, and appears by itself once you add it (see *Adding a game*).
 - **Games waiting for data:** Hogwarts Legacy, PUBG: Battlegrounds, Counter-Strike 2 and Battlefield 6 are already in `GAMES` in `build_launch_data.py`. Download their SteamDB exports (the steps below) and run `python build_launch_data.py`, then `python build_game_info.py`. Counter-Strike 2 starts on its 2023-09-27 launch, not the 2012 date on the shared Steam page.
 - **Updates, DLC and mods (story 3):** one row per event in `data/story_events.csv`: `appid`, `date` (`2022-03-17`), `type` (`Update`, `DLC`, `Mods`, `Season` or `Event`), `title`, `source` (a link), `notes`, and **Looks Good?** once someone has checked the date against the source. The seeded rows are drafts, and the page says how many are still unchecked. Events outside a game's first 180 days are ignored, and a game needs at least 4 days of data on each side of an event for the before/after comparison.
+- **Peak flags (`data/peak_annotations.csv`):** adds compact `⚑ Label` flags above notable player spikes across both Data Story and Interactive charts, with hover explanations and Highlights bullets. Only rows marked `isHumanVerified=True` are shown on the UI (see *Creating and evaluating peak flags* below).
 - **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` stories compare their games, `EVENTS` stories use the events file, `SOON` is a placeholder.
 
 ## Adding a game
@@ -80,6 +81,40 @@ Launch prices and single/multiplayer in `data/game_info.csv` are checked by hand
 
 Until every game is marked **Looks Good?**, the app's filter panel shows a warning that these values are drafts. `tests/test_game_info.py` fails the pull request if the CSV has a value the app can't read, such as a price written as `$59.99`.
 
+## Creating and evaluating peak flags
+
+Peak flags (`⚑ Label`) sit above notable concurrent-player spikes during a game's first 180 days on both the **Interactive** and **Data Story** charts, showing a short badge on the curve and a full explanation on hover and in the story **Highlights**. All flags live in `data/peak_annotations.csv`, and **any row where `isHumanVerified` is `False` or blank stays hidden on the UI** until reviewed.
+
+### Creating peak flags
+
+1. **Identify a post-launch spike (days 0–179):**
+   - Pick the game in the **Interactive** tab (set *Values as* to `Players`) to find prominent spikes and their dates/counts, **or** open `https://steamdb.info/app/<appid>/charts/` and scroll to the **Markers** table at the bottom (`Date`, `Label`, `30-day peak`).
+2. **Add the row(s) to `data/peak_annotations.csv`** (choose either workflow):
+   - **Import from SteamDB's Markers table:** copy the marker rows from the bottom of the game's SteamDB charts page into `data/raw/steamdb/steamdb_markers_<appid>.txt` (`data/raw/` is git-ignored) and run:
+     ```bash
+     python build_peak_annotations.py
+     ```
+     This keeps only markers inside the game's first 180 days, skips `"Steam Release"`, preserves existing custom rows/notes, and sets `isHumanVerified=False` on newly added rows.
+   - **Add a custom flag by hand:** add a row directly to `data/peak_annotations.csv` in any spreadsheet app or text editor using these columns:
+     - `appid`: Steam AppID (must exist in `GAMES` in `build_launch_data.py`)
+     - `date` (`2025-01-10` or `10 January 2025`) **or** `day` (`0`–`179`)
+     - `snap_days` (optional, e.g. `3`): snaps an update's release date onto the highest-CCU day within `±snap_days` (for example, a Friday update whose player count peaks on Saturday)
+     - `peak_30d` (optional): SteamDB's 30-day peak count, which snaps directly onto the matching peak day
+     - `label`: compact badge title (1–3 words, e.g. `Season 1`, `Patch 1.2`, `Free Weekend`)
+     - `isHumanVerified`: start as `False` (or blank) while drafting
+3. **Research and write `reason` and `source`:**
+   - Check the game's official Steam news feed (`https://store.steampowered.com/news/app/<appid>`), patch notes, Wikipedia, or gaming press around the spike date to confirm what triggered the surge.
+   - Write a one-sentence `reason` pairing *what launched* with *how player counts moved* (wrap text containing commas in `"double quotes"`), and paste the reference URL in `source`.
+
+### Evaluating and verifying peak flags
+
+Before flipping `isHumanVerified` to `True` so a flag appears on the live app, a teammate should verify:
+
+1. **Source accuracy:** Open the `source` link and confirm the season, patch, DLC, or event actually released on (or immediately before) the spike date.
+2. **Curve alignment:** Set `isHumanVerified` to `True` locally, run `streamlit run app.py`, and inspect the game in both the **Interactive** tab (`% of peak` and `Players`, `One chart` and `Side by side`) and any **Data Story** pages that include it to confirm the flag pointer lands cleanly on the peak crest.
+3. **Badge & writeup clarity:** Keep `label` brief (1–3 words) so badges don't crowd multi-game charts, and check that `reason` reads naturally in both the hover card and the story **Highlights** bullet.
+4. **Automated checks:** Run `pytest` (`tests/test_story.py` validates every row's `appid`, date/day range, `source` URL format, and `isHumanVerified` column) before opening or merging your pull request.
+
 ## Repository layout
 
 ```
@@ -88,8 +123,10 @@ storyboard.py                  the Data Story tab: pages, charts and generated w
 stories.py                     the stories and which games each one covers (edit this)
 build_launch_data.py           SteamDB exports -> processed/launch_daily.parquet
 build_game_info.py             Steam store details -> data/game_info.csv
+build_peak_annotations.py      SteamDB marker tables -> data/peak_annotations.csv
 processed/launch_daily.parquet player counts the app uses (first 180 days per game)
 data/game_info.csv             genres, publishers, launch price, single/multiplayer (team-reviewed)
+data/peak_annotations.csv      peak flags shown on Interactive and Data Story charts
 data/story_events.csv          updates, DLC and mod releases marked in story 3 (team-reviewed)
 tests/                         smoke tests (app loads) and unit tests (calculations)
 .streamlit/config.toml         theme
