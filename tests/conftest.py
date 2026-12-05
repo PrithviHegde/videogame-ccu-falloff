@@ -18,3 +18,20 @@ def app():
     import app as app_module
 
     return app_module
+
+
+def send_chart_event(at, event: str, value) -> None:
+    """Send an event from the line chart (the comparison component in
+    comparison_chart.py), as the browser would: "interval" (a drag), "reset"
+    (a double-click) or "focus" (a click on a line or the background).
+
+    AppTest can't click custom components, so this uses its private internals;
+    if a Streamlit upgrade breaks it, this is the one place to fix.
+    """
+    import json
+
+    chart = at.get("bidi_component")[0].proto
+    widgets = at._tree.get_widget_states()
+    widgets.widgets.add(id=f"$$STREAMLIT_INTERNAL_KEY_{chart.id}__events",
+                        json_trigger_value=json.dumps([{"event": event, "value": value}]))
+    at._run(widgets)

@@ -59,6 +59,11 @@ GAMES = {
     # shows 2012. Day 0 is the CS2 launch instead.
     730: ("Counter-Strike 2", "2023-09-27"),
     2807960: ("Battlefield 6", "2025-10-10"),
+    3241660: ("R.E.P.O.", "2025-02-26"),
+    1966720: ("Lethal Company", "2023-10-23"),
+    4704690: ("MECCHA CHAMELEON", "2026-06-10"),
+    739630: ("Phasmophobia", "2020-09-18"),
+    3527290: ("PEAK", "2025-06-16"),
     # Free Games Data Story
     1599340: ("Lost Ark", "2022-02-11"),
     2074920: ("The First Descendant", "2024-06-30"),
@@ -95,9 +100,9 @@ def launch_day(daily: pd.Series, release: str | pd.Timestamp, share: float = 0.0
     """
     release = pd.Timestamp(release).normalize()
     on_day = daily.get(release)
-    next_week = daily[(daily.index > release) & (daily.index <= release + pd.Timedelta(days=7))]
+    next_week = daily[(daily.index > release) & (daily.index <= release + pd.Timedelta(7, unit="D"))]
     if on_day is None or (len(next_week) and on_day < share * next_week.max()):
-        return release + pd.Timedelta(days=1)
+        return release + pd.Timedelta(1, unit="D")
     return release
 
 
@@ -118,12 +123,12 @@ def launch_window(daily: pd.Series, release: str | pd.Timestamp, days: int = DAY
 def check_window(daily: pd.Series, window: pd.DataFrame, release: str) -> str | None:
     """Why this game can't be used, or None if it's fine."""
     start = window["date"].iloc[0]
-    if daily.index.min() > pd.Timestamp(release) + pd.Timedelta(days=1):
+    if daily.index.min() > pd.Timestamp(release) + pd.Timedelta(1, unit="D"):
         return f"data starts {daily.index.min():%Y-%m-%d}, after the release date"
     missing = int(window["players"].isna().sum())
     if missing > MAX_MISSING_DAYS:
         last = daily.index.max()
-        if last < start + pd.Timedelta(days=DAYS - 1):
+        if last < start + pd.Timedelta(DAYS - 1, unit="D"):
             return f"only {(last - start).days + 1} of {DAYS} days have happened yet"
         return f"{missing} of the first {DAYS} days have no data"
     return None

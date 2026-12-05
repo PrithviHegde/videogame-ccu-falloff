@@ -129,7 +129,7 @@ def test_dashboard_is_still_the_first_tab():
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
     assert at.multiselect(key="games")          # the dashboard's game picker is on screen
-    assert len(at.button_group) == 2            # its units and axis controls, no story picker
+    assert {group.key for group in at.button_group} == {"units", "axis", "curve"}
 
 
 def test_story_tab_shows_a_story_and_hides_the_dashboard():
@@ -176,8 +176,11 @@ def test_stories_say_which_games_are_still_missing():
 
 
 def test_placeholder_story_has_no_pages():
+    placeholders = [story for story in STORIES if story.kind == SOON]
+    if not placeholders:
+        pytest.skip("no placeholder stories right now")
     at = story_tab()
-    at.button_group(key="story").set_value("tga").run()
+    at.button_group(key="story").set_value(placeholders[0].id).run()
     assert_healthy(at)
     assert at.info
     assert not [b for b in at.button if b.key.startswith("next_")]
