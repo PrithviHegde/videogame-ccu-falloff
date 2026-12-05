@@ -410,3 +410,124 @@ def test_horizontal_box_snaps_calendar_coordinates_to_dates(app):
 @pytest.mark.parametrize("box", [{}, {"x": []}, {"x": [0]}, {"x": [2, float("nan")]}])
 def test_comparison_ignores_invalid_box_bounds(app, box):
     assert app.comparison_box_range(box, app.SINCE_RELEASE, (0, 179)) is None
+
+
+# --------------------------- app: peak annotations ---------------------------
+
+def test_parse_peak_date_accepts_iso_and_steamdb_formats(app):
+    assert app.parse_peak_date("2025-01-10") == pd.Timestamp("2025-01-10")
+    assert app.parse_peak_date("10 January 2025") == pd.Timestamp("2025-01-10")
+    assert app.parse_peak_date("6 Dec 2024") == pd.Timestamp("2024-12-06")
+    assert pd.isna(app.parse_peak_date(""))
+    assert pd.isna(app.parse_peak_date(None))
+
+
+def test_prepare_peaks_snaps_steamdb_and_custom_markers(app):
+    # Day 0 = 2024-01-01; spike on day 5 (500) and day 12 (320).
+    vals = [100, 120, 110, 105, 420, 500, 390, 150, 140, 130, 120, 280, 320, 200, 150]
+    data = app.add_smoothing(game_rows(vals, appid=10))
+    raw = pd.DataFrame([
+        # SteamDB format: date is day 4 (Jan 5), 30-day peak is 500 on day 5
+        {"appid": 10, "date": "5 January 2024", "day": None, "snap_days": None,
+         "peak_30d": "500", "label": "Season 1", "reason": "Big update", "source": "",
+         "isHumanVerified": True},
+        # Custom row with snap_days=2 around day 11 -> snaps to day 12 (320)
+        {"appid": 10, "date": "2024-01-12", "day": None, "snap_days": 2,
+         "peak_30d": None, "label": "Event", "reason": "", "source": "",
+         "isHumanVerified": "Yes"},
+        # Unverified row -> hidden on the UI when verified_only=True
+        {"appid": 10, "date": "2024-01-06", "day": None, "snap_days": None,
+         "peak_30d": None, "label": "Unchecked Draft", "reason": "", "source": "",
+         "isHumanVerified": False},
+        # Blank verification -> also hidden on the UI
+        {"appid": 10, "date": "2024-01-07", "day": None, "snap_days": None,
+         "peak_30d": None, "label": "Blank Draft", "reason": "", "source": "",
+         "isHumanVerified": None},
+        # Outside window (after day 14) -> ignored
+        {"appid": 10, "date": "15 March 2024", "day": None, "snap_days": None,
+         "peak_30d": "999", "label": "Future Season", "reason": "", "source": "",
+         "isHumanVerified": True},
+    ])
+    peaks = app.prepare_peaks(raw, data)
+    assert peaks["label"].tolist() == ["Season 1", "Event"]
+    assert peaks["day"].tolist() == [5, 12]
+    assert peaks["players"].tolist() == [500.0, 320.0]
+
+    all_in_window = app.prepare_peaks(raw, data, verified_only=False)
+    assert "Unchecked Draft" in all_in_window["label"].tolist()
+
+
+def test_desaturate_flag_colors_lowers_saturation(app):
+    import colorsys
+
+    for color in app.PALETTE:
+        fill_hex, stroke_hex = app.desaturate_flag_colors(color)
+        assert fill_hex.startswith("#") and len(fill_hex) == 7
+        assert stroke_hex.startswith("#") and len(stroke_hex) == 7
+        _, _, orig_s = colorsys.rgb_to_hls(*(int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        _, _, fill_s = colorsys.rgb_to_hls(*(int(fill_hex[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        assert fill_s < orig_s
+
+
+def test_peak_flags_render_and_respect_zoom_window(app):
+    vals = [100, 120, 110, 105, 420, 500, 390, 150, 140, 130, 120, 280, 320, 200, 150]
+    data = app.add_smoothing(game_rows(vals, appid=10))
+    stages = {10: app.game_stages(data)}
+    colors, names = {10: "#1a9fff"}, {10: "Test Game"}
+    raw = pd.DataFrame([
+        {"appid": 10, "day": 5, "label": "Season 1", "reason": "Hero launch", "isHumanVerified": True},
+        {"appid": 10, "day": 12, "label": "Season 2", "reason": "Map update", "isHumanVerified": True},
+        {"appid": 10, "day": 3, "label": "Draft", "reason": "Not verified", "isHumanVerified": False},
+    ])
+    peaks = app.prepare_peaks(raw, data)
+
+    full_fig = app.trend_chart(data, [10], stages, colors, names, app.PCT,
+                               app.SINCE_RELEASE, days=15, peaks=peaks)
+    flag_anns = [a for a in full_fig.layout.annotations if "⚑" in a.text]
+    assert [a.text for a in flag_anns] == ["<b>⚑ Season 1</b>", "<b>⚑ Season 2</b>"]
+    assert all(a.name == "peak_10" for a in flag_anns)
+    assert all(tr.legendgroup == "10" for tr in full_fig.data)
+    expected_fill, expected_stroke = app.desaturate_flag_colors("#1a9fff")
+    assert flag_anns[0].bgcolor == app.tint(expected_fill, .62)
+    assert flag_anns[0].bordercolor == expected_stroke
+
+    zoomed_fig = app.trend_chart(data, [10], stages, colors, names, app.PLAYERS,
+                                 app.SINCE_RELEASE, days=10, peaks=peaks)
+    zoomed_flags = [a.text for a in zoomed_fig.layout.annotations if "⚑" in a.text]
+    assert zoomed_flags == ["<b>⚑ Season 1</b>"]
+
+    grid_fig = app.small_multiples(data, [10], stages, colors, names, app.PLAYERS,
+                                   app.SINCE_RELEASE, days=15, peaks=peaks)
+    grid_flags = [a.text for a in grid_fig.layout.annotations if "⚑" in a.text]
+    assert grid_flags == ["<b>⚑ Season 1</b>", "<b>⚑ Season 2</b>"]
+
+
+def test_steamdb_marker_import_filters_180_days_and_preserves_reasons():
+    import build_peak_annotations as bpa
+
+    sample = (
+        "Date\tLabel\t30-day peak\n"
+        "6 December 2024    Steam Release    480,990\n"
+        "10 January 2025    Season 1    644,269\n"
+        "11 April 2025    Season 2    315,196\n"
+        "11 July 2025    Season 3    163,232\n"
+    )
+    parsed = bpa.parse_steamdb_markers(sample, appid=2767030)
+    assert parsed["label"].tolist() == ["Season 1", "Season 2", "Season 3"]
+
+    launch = pd.DataFrame({"appid": [2767030], "day": [0], "date": [pd.Timestamp("2024-12-06")]})
+    kept = bpa.filter_to_launch_window(parsed, launch, days=180)
+    assert kept["label"].tolist() == ["Season 1", "Season 2"]
+
+    existing = pd.DataFrame([{
+        "appid": 2767030, "date": "2025-01-10", "day": None, "snap_days": None,
+        "peak_30d": "644,269", "label": "Season 1", "reason": "Keep my custom note",
+        "source": "https://example.com", "isHumanVerified": True,
+    }])
+    merged = bpa.merge_annotations(existing, kept)
+    assert len(merged) == 2
+    s1 = merged.loc[merged["label"].eq("Season 1")].iloc[0]
+    s2 = merged.loc[merged["label"].eq("Season 2")].iloc[0]
+    assert s1["reason"] == "Keep my custom note"
+    assert bool(s1["isHumanVerified"]) is True
+    assert bool(s2["isHumanVerified"]) is False
