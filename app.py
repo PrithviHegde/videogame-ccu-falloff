@@ -32,11 +32,14 @@ import streamlit as st
 
 from comparison_chart import render_comparison_chart
 import storyboard
+SIDEBAR_WIDTH = 360
 st.set_page_config(
     page_title="Steam Player Observatory | DATA 511",
     page_icon="🎮",
     layout="wide",
-    initial_sidebar_state="expanded",
+    # Sidebar width in px (Streamlit's default is ~300). A number also means it
+    # starts open on desktop and collapsed on phones.
+    initial_sidebar_state=SIDEBAR_WIDTH,
 )
 
 DATA_PATH = Path(__file__).resolve().parent / "processed" / "launch_daily.parquet"
