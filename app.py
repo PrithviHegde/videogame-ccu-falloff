@@ -249,6 +249,14 @@ st.markdown(
     .op-side{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.7rem;font-weight:700;
       color:#ffffff;letter-spacing:.03em;text-transform:uppercase;line-height:1.15;
       padding-bottom:10px;border-bottom:1px solid #2a3f55;margin:0 0 8px}
+    /* Sidebar sections: "Select games" in Steam's light blue, the main action;
+       "Filters" quieter, a step below. */
+    .op-side-pick{color:#66c0f4;border-bottom:none;padding-bottom:0;margin-bottom:2px}
+    .op-side-filters{font-size:1.35rem;color:#c7d5e0;margin-top:1.1rem}
+    [data-testid="stMarkdownContainer"]:has(> .op-side){margin-bottom:0!important}
+    /* The picker reads as "type here": a light-blue outline. */
+    [data-testid="stSidebar"] .st-key-games div:has(> [data-testid="stMultiSelectTagsContainer"]){
+      border-color:rgba(102,192,244,.6)!important}
     /* Tabs styled like Steam's store navigation. */
     [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2a3f55}
     [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
@@ -1676,7 +1684,6 @@ if "games" not in st.session_state:
 # ---- Sidebar: game search first, then the filters ----
 shown = game_ids
 with st.sidebar:
-    st.markdown('<div class="op-side">Filter games</div>', unsafe_allow_html=True)
     if len(info):
         for key, default in DEFAULTS.items():      # first load
             state.setdefault(key, default)
@@ -1695,8 +1702,9 @@ with st.sidebar:
     options = [i for i in game_ids if i in shown or i in picked]
     count = (f"{len(shown)} of {len(game_ids)} match the filters" if len(shown) < len(game_ids)
              else f"All {len(game_ids)} games")
-    st.markdown(f'<div class="op-pick">Select games</div><div class="op-picksub">{count}</div>',
-                unsafe_allow_html=True)
+    # Two sections: picking games first (the accent heading), then the filters.
+    st.markdown(f'<div class="op-side op-side-pick">Select games</div>'
+                f'<div class="op-picksub">{count}</div>', unsafe_allow_html=True)
     ids = st.multiselect("Select games", options=options, key="games", format_func=names.get,
                          max_selections=MAX_GAMES,
                          label_visibility="collapsed",
@@ -1711,6 +1719,7 @@ with st.sidebar:
     ids = [i for i in ids if i in shown]
 
     if len(info):
+        st.markdown('<div class="op-side op-side-filters">Filters</div>', unsafe_allow_html=True)
         chips = {}
         if changed["f_genre"]:
             chips[state["f_genre"]] = "f_genre"
@@ -1726,7 +1735,6 @@ with st.sidebar:
                      format_func=lambda c: f"{c}  ✕", help="Click a filter to remove it.")
             st.button("Clear all filters", key="clear_filters", on_click=clear_filters,
                       width="stretch")
-        st.divider()
         st.slider(mark("Launch price", changed["f_price"]), *price_span, step=5, key="f_price",
                   format="$%d", help="Price on Steam at release; $0 = free to play.")
         st.slider(mark("Release year", changed["f_year"]), *year_span, key="f_year")
