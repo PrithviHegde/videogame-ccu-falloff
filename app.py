@@ -15,6 +15,7 @@ at the same time (concurrent players), NOT unique users or retention.
 """
 from __future__ import annotations
 
+import colorsys
 from datetime import date
 from functools import partial
 from html import escape
@@ -40,6 +41,7 @@ st.set_page_config(
 
 DATA_PATH = Path(__file__).resolve().parent / "processed" / "launch_daily.parquet"
 INFO_PATH = Path(__file__).resolve().parent / "data" / "game_info.csv"
+PEAKS_PATH = Path(__file__).resolve().parent / "data" / "peak_annotations.csv"
 NOT_GENRES = {"Free To Play", "Early Access"}   # business models, not genres
 MODES = ["Single-player", "Multiplayer", "Both"]
 ANY_GENRE, ANY_TYPE = "All genres", "All game types"
@@ -320,6 +322,137 @@ def load_info(mtime: int | None) -> pd.DataFrame:
     if mtime is None:
         return pd.DataFrame()
     return prepare_info(pd.read_csv(INFO_PATH))
+
+
+PEAK_OUT_COLS = [
+    "appid", "day", "peak_date", "label", "reason", "source",
+    "players", "pct", "smooth", "smooth_pct", "isHumanVerified",
+]
+
+
+def is_verified(value: object, truthy: set[str] = REVIEWED) -> bool:
+    """True when `isHumanVerified` has been checked off (e.g. True, 'Yes', '1')."""
+    if isinstance(value, bool):
+        return value
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return False
+    return str(value).strip().casefold() in truthy
+
+
+def parse_peak_date(value: object) -> pd.Timestamp:
+    """Parse ISO ('2025-01-10') or SteamDB ('10 January 2025', '10 Jan 2025') dates."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return pd.NaT
+    text = str(value).strip()
+    if not text:
+        return pd.NaT
+    for fmt in ("%Y-%m-%d", "%d %B %Y", "%d %b %Y"):
+        ts = pd.to_datetime(text, format=fmt, errors="coerce")
+        if pd.notna(ts):
+            return ts
+    return pd.NaT
+
+
+def prepare_peaks(raw: pd.DataFrame, data: pd.DataFrame,
+                  reviewed: set[str] = REVIEWED,
+                  verified_only: bool = True) -> pd.DataFrame:
+    """Resolve peak marker rows onto each game's 180-day curve.
+
+    Supports both SteamDB marker rows (date like '10 January 2025' + optional
+    peak_30d like '644,269') and custom rows (ISO date or day + optional
+    snap_days, reason, source). Unverified rows (`isHumanVerified` not checked)
+    are hidden when `verified_only=True`, and rows outside [0, max_day] are ignored.
+    """
+    if raw.empty or data.empty or not {"appid", "label"} <= set(raw.columns):
+        return pd.DataFrame(columns=PEAK_OUT_COLS)
+    if "smooth" not in data.columns or "pct" not in data.columns:
+        data = add_smoothing(data)
+
+    max_day = int(data["day"].max())
+    by_game = {int(a): g.set_index("day") for a, g in data.groupby("appid")}
+    starts = data.loc[data["day"].eq(0)].set_index("appid")["date"].to_dict()
+    rows = []
+
+    for rec in raw.to_dict("records"):
+        verified = is_verified(rec.get("isHumanVerified"), reviewed)
+        if verified_only and not verified:
+            continue
+
+        appid_num = pd.to_numeric(rec.get("appid"), errors="coerce")
+        if pd.isna(appid_num) or int(appid_num) not in by_game or int(appid_num) not in starts:
+            continue
+        appid = int(appid_num)
+        label = "" if pd.isna(rec.get("label")) else str(rec.get("label")).strip()
+        if not label:
+            continue
+
+        ts = parse_peak_date(rec.get("date"))
+        day_num = pd.to_numeric(rec.get("day"), errors="coerce")
+        if pd.notna(ts):
+            base_day = int((ts - starts[appid]).days)
+        elif pd.notna(day_num):
+            base_day = int(round(float(day_num)))
+        else:
+            continue
+        if not (0 <= base_day <= max_day):
+            continue
+
+        g = by_game[appid]
+        snap = pd.to_numeric(rec.get("snap_days"), errors="coerce")
+        p30_raw = rec.get("peak_30d")
+        p30 = (pd.to_numeric(str(p30_raw).replace(",", "").strip(), errors="coerce")
+               if p30_raw is not None and not pd.isna(p30_raw) else np.nan)
+
+        anchor = base_day
+        if pd.notna(snap):
+            s = max(0, int(round(float(snap))))
+            if s > 0:
+                win = g.loc[max(0, base_day - s):min(max_day, base_day + s), "players"].dropna()
+                if len(win):
+                    anchor = int(win.idxmax())
+        elif pd.notna(p30):
+            win30 = g.loc[base_day:min(max_day, base_day + 29), "players"].dropna()
+            exact = win30[win30.round() == round(float(p30))]
+            if len(exact):
+                anchor = int(exact.index[0])
+            else:
+                win7 = g.loc[base_day:min(max_day, base_day + 7), "players"].dropna()
+                if len(win7):
+                    anchor = int(win7.idxmax())
+
+        if anchor not in g.index:
+            continue
+        pt = g.loc[anchor]
+        if pd.isna(pt["players"]) and pd.isna(pt["smooth"]):
+            continue
+
+        reason = "" if pd.isna(rec.get("reason")) else str(rec.get("reason")).strip()
+        source = "" if pd.isna(rec.get("source")) else str(rec.get("source")).strip()
+        rows.append({
+            "appid": appid,
+            "day": anchor,
+            "peak_date": pt["date"],
+            "label": label,
+            "reason": reason,
+            "source": source,
+            "players": float(pt["players"]) if pd.notna(pt["players"]) else np.nan,
+            "pct": float(pt["pct"]) if pd.notna(pt["pct"]) else np.nan,
+            "smooth": float(pt["smooth"]) if pd.notna(pt["smooth"]) else np.nan,
+            "smooth_pct": float(pt["smooth_pct"]) if pd.notna(pt["smooth_pct"]) else np.nan,
+            "isHumanVerified": verified,
+        })
+
+    if not rows:
+        return pd.DataFrame(columns=PEAK_OUT_COLS)
+    return pd.DataFrame(rows, columns=PEAK_OUT_COLS).sort_values(["appid", "day"]).reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False)
+def load_peaks(mtime: int | None) -> pd.DataFrame:
+    """data/peak_annotations.csv; empty if the file is missing."""
+    if mtime is None:
+        return pd.DataFrame()
+    return pd.read_csv(PEAKS_PATH)
 
 
 def filter_games(info: pd.DataFrame, genres=(), publishers=(), modes=(),
@@ -655,6 +788,20 @@ def tint(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
+def desaturate_flag_colors(hex_color: str, sat_scale: float = 0.60,
+                           fill_light: float = 0.32) -> tuple[str, str]:
+    """Return (fill_hex, stroke_hex) matching `hex_color` with slightly lower saturation
+    and darkened fill so white badge text stays crisp on every palette slot."""
+    r, g, b = (int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    fl = min(l, fill_light) if l > fill_light else l * 0.85 + fill_light * 0.15
+    fr, fg, fb = colorsys.hls_to_rgb(h, fl, s * sat_scale)
+    sr, sg, sb = colorsys.hls_to_rgb(h, min(max(l, 0.45), 0.62), s * (sat_scale + 0.08))
+    fill_hex = f"#{int(round(fr * 255)):02x}{int(round(fg * 255)):02x}{int(round(fb * 255)):02x}"
+    stroke_hex = f"#{int(round(sr * 255)):02x}{int(round(sg * 255)):02x}{int(round(sb * 255)):02x}"
+    return fill_hex, stroke_hex
+
+
 def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> dict[int, int]:
     """Palette slot per selected game. A game keeps its slot while it stays
     selected, so adding or removing a game never repaints the others; a new
@@ -683,7 +830,7 @@ _HIDDEN = dict(marker=dict(opacity=0))
 
 
 def add_hit_points(fig: go.Figure, game: pd.DataFrame, y_col: str, axis: str,
-                   text: list[str], tag: int) -> None:
+                   text: list[str], tag: int, legendgroup: str | None = None) -> None:
     """Invisible, clickable points along one game's line, every HIT_STEP days,
     carrying the game's AppID. Their hover text is the nearest day's."""
     days = game["day"].to_numpy(dtype=float)
@@ -699,6 +846,7 @@ def add_hit_points(fig: go.Figure, game: pd.DataFrame, y_col: str, axis: str,
     nearest = np.clip(np.rint(fine - days[0]).astype(int), 0, len(text) - 1)
     fig.add_trace(go.Scatter(
         x=x, y=fine_y, mode="markers", marker=dict(size=4, opacity=0), showlegend=False,
+        legendgroup=legendgroup,
         customdata=[tag] * len(fine), text=[text[i] for i in nearest],
         hovertemplate="%{text}<extra></extra>", selected=_HIDDEN, unselected=_HIDDEN,
     ))
@@ -707,7 +855,8 @@ def add_hit_points(fig: go.Figure, game: pd.DataFrame, y_col: str, axis: str,
 def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: str,
              axis: str, show_daily: bool, legend: bool, fill_average: bool,
              legend_name: str | None = None, emphasize_daily: bool = False,
-             look: dict | None = None, tag: int | None = None, **where) -> None:
+             look: dict | None = None, tag: int | None = None,
+             legendgroup: str | None = None, **where) -> None:
     """One game's lines. `emphasize_daily` swaps which of its two lines is thick.
     With several games on one chart, `look` (width, opacity) sets the game's
     weight for focus, and `tag` (its AppID) makes its lines clickable: a click
@@ -715,7 +864,7 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
     raw, smooth = activity_columns(units)
     x = game["date"] if axis == CALENDAR else game["day"]
     text = hover_text(game, name)
-    legend_group = name if legend and show_daily else None
+    legend_group = legendgroup if legendgroup is not None else (name if legend and show_daily else None)
     look = look or NORMAL
     front = dict(width=look["width"], opacity=look["opacity"])
     back = dict(width=1, opacity=.35 * look["opacity"])
@@ -742,7 +891,7 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
     if tag is not None:
         # Along the 7-day average in both emphasis modes: the daily line stays
         # within a few pixels of it, and the chart is otherwise the same.
-        add_hit_points(fig, game, smooth, axis, text, tag)
+        add_hit_points(fig, game, smooth, axis, text, tag, legendgroup=legend_group)
 
 
 def add_stage_bands(fig: go.Figure, game: pd.DataFrame, s: dict, units: str, axis: str,
@@ -895,20 +1044,109 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
     return fig
 
 
+def add_peak_flags(fig: go.Figure, game: pd.DataFrame, game_peaks: pd.DataFrame | None,
+                   name: str, color: str, units: str, axis: str, days: int,
+                   show_daily: bool, placed_days: list[int] | None = None,
+                   legendgroup: str | None = None, faded_game: bool = False,
+                   tag: int | None = None,
+                   xref: str = "x", yref: str = "y", **where) -> bool:
+    """Draw compact flag badges ('⚑ Label') with pointer lines above annotated peaks.
+
+    Returns True if at least one flag falls inside the visible `days` window.
+    """
+    if game_peaks is None or game_peaks.empty or game.empty:
+        return False
+    vis = game_peaks.loc[game_peaks["day"] < days]
+    if vis.empty:
+        return False
+
+    placed = placed_days if placed_days is not None else []
+    flag_fill, flag_stroke = desaturate_flag_colors(color)
+    ann_name = f"peak_{legendgroup}" if legendgroup else None
+    dot_opacity = .25 if faded_game else 1.0
+    added = False
+    for p in vis.itertuples():
+        if show_daily:
+            primary = p.pct if units == PCT else p.players
+            fallback = p.smooth_pct if units == PCT else p.smooth
+            y_val = primary if pd.notna(primary) else fallback
+        else:
+            y_val = p.smooth_pct if units == PCT else p.smooth
+        if pd.isna(y_val):
+            continue
+
+        x_val = to_x(game, p.day, axis)
+        head = f"<b>{escape(name)} · ⚑ {escape(p.label)}</b>"
+        count_txt = f" · {p.players:,.0f} peak players" if pd.notna(p.players) else ""
+        stats = f"{day_label(int(p.day))} ({p.peak_date:%b %d, %Y}){count_txt}"
+        if p.reason:
+            wrapped = "<br>".join(escape(line) for line in wrap(p.reason, width=64))
+            tip = f"{head}<br>{stats}<br>{wrapped}"
+        else:
+            tip = f"{head}<br>{stats}"
+
+        marker_style = dict(size=7, color=flag_stroke, opacity=dot_opacity,
+                            line=dict(width=1.5, color=HEADING))
+        fig.add_trace(go.Scatter(
+            x=[x_val], y=[y_val], mode="markers", showlegend=False,
+            legendgroup=legendgroup,
+            customdata=[tag] if tag is not None else None,
+            marker=marker_style,
+            selected=dict(marker=dict(opacity=dot_opacity)),
+            unselected=dict(marker=dict(opacity=dot_opacity)),
+            hovertemplate=f"{tip}<extra></extra>",
+        ), **where)
+        if units == PLAYERS:
+            # Invisible headroom point in the same legendgroup so Plotly autorange
+            # leaves room for the flag badge even after isolating a trace via legend.
+            pad_mult = 1.24 if where else 1.18
+            fig.add_trace(go.Scatter(
+                x=[x_val], y=[float(y_val) * pad_mult], mode="markers", showlegend=False,
+                legendgroup=legendgroup, hoverinfo="skip", marker=dict(size=1, opacity=0),
+                selected=_HIDDEN, unselected=_HIDDEN,
+            ), **where)
+
+        near = sum(1 for d in placed if abs(d - int(p.day)) <= 18)
+        placed.append(int(p.day))
+        ay = -24 - 22 * (near % 2)
+        if p.day <= max(8, int(0.08 * days)):
+            xanchor = "left"
+        elif p.day >= days - max(10, int(0.10 * days)):
+            xanchor = "right"
+        else:
+            xanchor = "center"
+
+        fig.add_annotation(
+            name=ann_name,
+            x=x_val, y=y_val, xref=xref, yref=yref,
+            text=f"<b>⚑ {escape(p.label)}</b>",
+            opacity=.28 if faded_game else 1.0,
+            showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor=flag_stroke,
+            ax=0, ay=ay, xanchor=xanchor, yanchor="bottom",
+            bgcolor=tint(flag_fill, .62), bordercolor=flag_stroke, borderwidth=1.5, borderpad=4,
+            font=dict(size=12, color=HEADING, family=FONT),
+            hovertext=tip,
+            hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
+                            font=dict(color="#1b2838", family=FONT, size=13)),
+        )
+        added = True
+    return added
+
+
 BACKGROUND = "background"     # customdata of the click catcher
 
 
 def add_click_catcher(fig: go.Figure, data: pd.DataFrame, ids: list[int], units: str,
-                      axis: str, days: int) -> None:
+                      axis: str, days: int, has_flags: bool = False) -> None:
     """One invisible bar behind the lines, covering the whole plot, so a click on
     empty space reaches the app too (Plotly only reports clicks on points, and a
     bar is one). Lines still win the hover and the click wherever they're near
     the pointer. The y range is fixed here, so the bar can't stretch the axis."""
     x0, x1 = x_range(data, ids, axis, days)
     if units == PCT:
-        top = 105
+        top = 118 if has_flags else 105
     else:
-        top = data.loc[data["appid"].isin(ids), "players"].max() * 1.05
+        top = data.loc[data["appid"].isin(ids), "players"].max() * (1.18 if has_flags else 1.05)
         fig.update_yaxes(range=[0, top])
     span = x1 - x0
     width = span.total_seconds() * 1000 if axis == CALENDAR else span   # dates: milliseconds
@@ -932,7 +1170,7 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
                 units: str, axis: str, days: int, left: int | None = None,
                 labels: dict[int, list[str]] | None = None, curve: str | None = None,
                 show_stage_labels: bool = True, focus: int | None = None,
-                clickable: bool = False) -> go.Figure:
+                clickable: bool = False, peaks: pd.DataFrame | None = None) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
@@ -951,7 +1189,7 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
                  units, axis, show_daily=single or curve is not None, legend=legend,
                  fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK,
-                 look=look, tag=appid if clickable else None)
+                 look=look, tag=appid if clickable else None, legendgroup=str(appid))
         for trace in fig.data:
             if trace.legendrank is None and trace.showlegend:
                 trace.legendrank = 1000 + ids.index(appid)
@@ -959,10 +1197,24 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
         appid = ids[0]
         add_stage_bands(fig, data.loc[data["appid"].eq(appid)], stages[appid],
                         units, axis, days, labels=show_stage_labels)
+    placed_days: list[int] = []
+    has_flags = False
+    flag_daily = single or curve == DAILY_PEAK
+    if peaks is not None and not peaks.empty:
+        for appid in sorted(ids, key=lambda a: a == focus):
+            gp = peaks.loc[peaks["appid"].eq(appid)]
+            if add_peak_flags(fig, data.loc[data["appid"].eq(appid)], gp, names[appid],
+                              colors[appid], units, axis, days, show_daily=flag_daily,
+                              placed_days=placed_days, legendgroup=str(appid),
+                              faded_game=faded(appid, focus),
+                              tag=appid if clickable else None):
+                has_flags = True
     base_layout(fig, None)
     style_axes(fig, units)
+    if has_flags and units == PCT:
+        fig.update_yaxes(range=[0, 118], tickvals=[0, 20, 40, 60, 80, 100])
     if clickable:
-        add_click_catcher(fig, data, ids, units, axis, days)
+        add_click_catcher(fig, data, ids, units, axis, days, has_flags=has_flags)
     fig.update_xaxes(range=x_range(data, ids, axis, days),
                      title=SINCE_RELEASE if axis == SINCE_RELEASE and not strip else None)
     fig.update_yaxes(title="Share of peak players" if units == PCT else "Players online at once")
@@ -1007,7 +1259,8 @@ def headline_text(s: dict) -> tuple[str, str]:
 
 def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict,
                     names: dict, units: str, axis: str, days: int,
-                    dashboard: bool = False, curve: str = AVERAGE) -> go.Figure:
+                    dashboard: bool = False, curve: str = AVERAGE,
+                    peaks: pd.DataFrame | None = None) -> go.Figure:
     """One panel per game. No fixed height: it stretches to the window like the
     line chart (see the chart box on the page)."""
     ncols = 2
@@ -1035,7 +1288,7 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         game = data.loc[data["appid"].eq(appid)]
         add_game(fig, game, names[appid], colors[appid], units, axis,
                  show_daily=True, legend=False, fill_average=True,
-                 emphasize_daily=curve == DAILY_PEAK, **where)
+                 emphasize_daily=curve == DAILY_PEAK, legendgroup=str(appid), **where)
         n = r * ncols + c + 1
         suffix = "" if n == 1 else str(n)
         add_stage_bands(fig, game, stages[appid], units, axis, days, labels=False,
@@ -1072,6 +1325,21 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
             suffix = "" if i == 0 else str(i + 1)
             ann.update(x=fig.layout[f"xaxis{suffix}"].domain[0], xanchor="left", align="left",
                        font=dict(size=17, color=HEADING, family=FONT))
+    # Add peak flags after all panel header annotations so data-index offsets stay intact.
+    if peaks is not None and not peaks.empty:
+        for i, appid in enumerate(ids):
+            r, c = divmod(i, ncols)
+            where = dict(row=r + 1, col=c + 1)
+            n = r * ncols + c + 1
+            suffix = "" if n == 1 else str(n)
+            game = data.loc[data["appid"].eq(appid)]
+            gp = peaks.loc[peaks["appid"].eq(appid)]
+            if add_peak_flags(
+                fig, game, gp, names[appid], colors[appid], units, axis, days,
+                show_daily=True, legendgroup=str(appid),
+                xref=f"x{suffix}", yref=f"y{suffix}", **where,
+            ) and units == PCT:
+                fig.update_yaxes(range=[0, 124], tickvals=[0, 50, 100], **where)
     return fig
 
 
@@ -1247,6 +1515,72 @@ LOGO = (
 )
 st.markdown(f'<div class="op-mast">{LOGO}<div class="op-word">Player<span>Falloff</span></div></div>',
             unsafe_allow_html=True)
+
+# Sync Plotly layout annotations (`name="peak_<appid>"`) with legend toggling /
+# double-click isolation so hiding a game's line in the legend hides its flags too.
+st.html(
+    """<div class="op-flag-sync"></div>
+    <style>[data-testid="stElementContainer"]:has(.op-flag-sync){display:none!important}</style>
+    <script>
+    (function () {
+      function syncPlot(gd) {
+        var data = gd._fullData || gd.data || [];
+        var anns = (gd._fullLayout && gd._fullLayout.annotations) ||
+                   (gd.layout && gd.layout.annotations) || [];
+        if (!anns.length) return;
+        var groupVis = {};
+        for (var i = 0; i < data.length; i++) {
+          var tr = data[i];
+          if (!tr || !tr.legendgroup) continue;
+          var vis = tr.visible !== false && tr.visible !== "legendonly";
+          if (tr.showlegend) {
+            groupVis[tr.legendgroup] = vis;
+          } else if (!(tr.legendgroup in groupVis)) {
+            groupVis[tr.legendgroup] = vis;
+          }
+        }
+        for (var j = 0; j < anns.length; j++) {
+          var a = anns[j];
+          var name = a && (a.name || (a._input && a._input.name));
+          if (typeof name !== "string" || name.indexOf("peak_") !== 0) continue;
+          var grp = name.slice(5);
+          if (!(grp in groupVis)) continue;
+          var show = !!groupVis[grp];
+          var nodes = gd.querySelectorAll('.infolayer g.annotation[data-index="' + j + '"]');
+          for (var k = 0; k < nodes.length; k++) {
+            nodes[k].style.display = show ? "" : "none";
+          }
+        }
+      }
+
+      function bindPlots() {
+        var plots = document.querySelectorAll(".js-plotly-plot");
+        for (var i = 0; i < plots.length; i++) {
+          var gd = plots[i];
+          if (!gd.__opFlagSyncBound && typeof gd.on === "function") {
+            gd.__opFlagSyncBound = true;
+            var handler = (function (el) {
+              return function () {
+                syncPlot(el);
+                requestAnimationFrame(function () { syncPlot(el); });
+              };
+            })(gd);
+            gd.on("plotly_restyle", handler);
+            gd.on("plotly_afterplot", handler);
+          }
+          if (gd._fullLayout) syncPlot(gd);
+        }
+      }
+
+      bindPlots();
+      if (!window.__opFlagSyncObserver) {
+        window.__opFlagSyncObserver = new MutationObserver(bindPlots);
+        window.__opFlagSyncObserver.observe(document.body, { childList: true, subtree: true });
+      }
+    })();
+    </script>""",
+    unsafe_allow_javascript=True,
+)
 
 tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change="rerun",
                                    bind="query-params")
@@ -1505,6 +1839,8 @@ with st.container(border=True, key="chart_box"):
             ".st-key-chart_box .st-key-trend .stBidiComponent div:has(.op-comparison-plot)"
             "{height:100%!important}</style>")
 
+    raw_peaks = load_peaks(PEAKS_PATH.stat().st_mtime_ns if PEAKS_PATH.is_file() else None)
+    peaks = prepare_peaks(raw_peaks, data.loc[data["appid"].isin(ids)], REVIEWED)
     config = {"displayModeBar": False, "doubleClick": "reset", "responsive": True}
     several = len(ids) > 1
     if st.session_state.get("focus") not in ids or not several or layout != "One chart":
@@ -1516,7 +1852,7 @@ with st.container(border=True, key="chart_box"):
                              labels=comparison_labels, curve=curve,
                              # Stage text sits where the A–B day labels go when zoomed.
                              show_stage_labels=endpoints is None,
-                             focus=focus, clickable=several)
+                             focus=focus, clickable=several, peaks=peaks)
         if len(ids) == 1:
             # Reserve the same space for ticks and titles in both time-axis modes.
             figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
@@ -1542,7 +1878,7 @@ with st.container(border=True, key="chart_box"):
             }}
             </style>""")
         figure = small_multiples(data, ids, stages, colors, names, units, axis, days,
-                                 dashboard=True, curve=curve)
+                                 dashboard=True, curve=curve, peaks=peaks)
     # Override the shared chart styling here so Data Story keeps its own grid.
     figure.update_xaxes(showgrid=False)
     figure.update_yaxes(showgrid=True, gridcolor="rgba(143,152,160,.15)", gridwidth=.5)
