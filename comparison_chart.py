@@ -70,6 +70,16 @@ export default function ({ parentElement, data, setTriggerValue }) {
                 if (view.updating || !view.clickable || point?.customdata === undefined) return;
                 view.emit("focus", point.customdata);
             });
+            // Clicking a game's name in the legend focuses it too, instead of
+            // Plotly's default of hiding the line (which read as "broken").
+            // Lines carry their AppID as customdata (see add_game in app.py).
+            graph.on("plotly_legendclick", event => {
+                const tag = event?.data?.[event.curveNumber]?.customdata?.[0];
+                if (!view.clickable || tag === undefined) return true;
+                if (!view.updating) view.emit("focus", tag);
+                return false;
+            });
+            graph.on("plotly_legenddoubleclick", () => !view.clickable);
             // Plotly emits deselect for a double-click in horizontal selection mode.
             graph.on("plotly_deselect", reset);
             graph.on("plotly_doubleclick", reset);
@@ -93,17 +103,20 @@ export default function ({ parentElement, data, setTriggerValue }) {
 """
 
 
-def render_comparison_chart(figure, config, height, zoomed, *, on_interval, on_reset,
-                            on_focus=None) -> None:
+def render_comparison_chart(figure, config, height, zoomed, *, on_interval=None, on_reset=None,
+                            on_focus=None, key: str = "trend") -> None:
+    """Draw `figure`. `height` is a CSS height. Callbacks: on_interval (a drag, in
+    select mode), on_reset (a double-click while zoomed), on_focus (a click on a
+    line, a legend name or the background; only sent when on_focus is given)."""
     chart = st.components.v2.component(
         "player_activity_comparison", html='<div class="op-comparison-plot"></div>',
         js=chart_script(), isolate_styles=False,
     )
     chart(
-        key="trend",
+        key=key,
         data={"figure": json.loads(figure.to_json()), "config": config, "height": height,
               "zoomed": zoomed, "clickable": on_focus is not None},
-        on_interval_change=on_interval,
-        on_reset_change=on_reset,
+        on_interval_change=on_interval or (lambda: None),
+        on_reset_change=on_reset or (lambda: None),
         on_focus_change=on_focus or (lambda: None),
     )

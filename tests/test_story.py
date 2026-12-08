@@ -193,3 +193,19 @@ def test_story_shows_peak_flag_highlights():
     md = " ".join(m.value for m in at.markdown)
     assert "⚑ Marvel Rivals — Season 1" in md
     assert "⚑ Marvel Rivals — Season 2" in md
+
+
+def test_clicking_a_game_on_a_story_chart_focuses_it():
+    import json
+
+    from conftest import send_chart_event
+
+    at = story_tab()                                  # Story 1, page 1: several games
+    send_chart_event(at, "focus", 1091500)            # a click on Cyberpunk 2077's line or name
+    assert_healthy(at)
+    fig = json.loads(at.get("bidi_component")[0].proto.json)["figure"]
+    widths = {t["name"]: t["line"]["width"] for t in fig["data"] if t.get("mode") == "lines"}
+    assert widths["Cyberpunk 2077"] > max(w for n, w in widths.items() if n != "Cyberpunk 2077")
+    send_chart_event(at, "focus", "background")       # a click on empty space
+    fig = json.loads(at.get("bidi_component")[0].proto.json)["figure"]
+    assert len({t["line"]["width"] for t in fig["data"] if t.get("mode") == "lines"}) == 1

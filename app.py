@@ -56,6 +56,9 @@ CHART_TOP_SEVERAL = 442    # ... without them (several games)
 CHART_MIN_HEIGHT = 300     # the chart never gets shorter than this
 CHART_HEIGHT = 350       # one game (px); with several, the line chart is shorter and
 STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
+STRIP_ROW_MANY = 26       # ... with more than STRIP_FULL_ROWS games, so the page still fits
+STRIP_FULL_ROWS = 4
+CHART_MIN_HEIGHT_MANY = 240   # the chart's minimum with more than STRIP_FULL_ROWS games
 PANEL_MIN_HEIGHT = 300   # minimum chart height per row of small multiples
 GAME_LABEL_WIDTH = 22
 PANEL_NAMES = {72850: "Skyrim", 2623190: "Oblivion Remastered"}
@@ -138,6 +141,11 @@ st.markdown(
     [data-testid="stMarkdownContainer"]:has(> .op-name){margin-bottom:0!important}
     .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
     .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
+    .op-hidden{font-size:.95rem;color:#f08c5c;margin-top:-.4rem}
+    /* The game picker grows with the games in it, so every chip's × stays reachable
+       (Streamlit caps it at a few rows and scrolls the rest out of sight). */
+    [data-testid="stSidebar"] .st-key-games div:has(> [data-testid="stMultiSelectTagsContainer"]),
+    [data-testid="stSidebar"] .st-key-games [data-testid="stMultiSelectTagsContainer"]{max-height:none!important}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
     .st-key-chart_controls,.st-key-chart_box,.op-card{
       background:var(--op-panel-bg);border:1px solid var(--op-panel-border);
@@ -869,8 +877,9 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
     front = dict(width=look["width"], opacity=look["opacity"])
     back = dict(width=1, opacity=.35 * look["opacity"])
     daily_look, average_look = (front, back) if emphasize_daily else (back, front)
-    # Clickable lines: hover and clicks go to the hit points instead.
-    hover = dict(hoverinfo="skip") if tag is not None else {}
+    # Clickable lines: hover and clicks go to the hit points instead. The lines
+    # still carry the AppID, for clicks on the game's name in the legend.
+    hover = (dict(hoverinfo="skip", customdata=[tag] * len(game)) if tag is not None else {})
     if show_daily:
         fig.add_trace(go.Scatter(
             x=x, y=game[raw], mode="lines", name=f"{name} · daily peak",
@@ -967,7 +976,8 @@ def strip_left_margin(ids: list[int], names: dict, labels: dict[int, list[str]] 
 
 def strip_height(ids: list[int]) -> int:
     """Height (px) of the stage bars chart."""
-    return STRIP_ROW * len(ids) + 58
+    row = STRIP_ROW if len(ids) <= STRIP_FULL_ROWS else STRIP_ROW_MANY
+    return row * len(ids) + 58
 
 
 def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, colors: dict,
@@ -1360,27 +1370,28 @@ def store_comparison_selection(axis: str, bounds: tuple[int | date, int | date])
         state.setdefault("comparison_ranges", {})[axis] = endpoints
 
 
-def on_focus(target) -> None:
-    """A click with several games on one chart. Lines and stage bars carry their
-    game's AppID; the background carries BACKGROUND. Clicking a game brings it
-    into focus (clicking it again undoes that); clicking anywhere else shows all."""
+def on_focus(target, focus_key: str = "focus") -> None:
+    """A click with several games on one chart. Lines, legend names and stage bars
+    carry their game's AppID; the background carries BACKGROUND. Clicking a game
+    brings it into focus (clicking it again undoes that); clicking anywhere else
+    shows all. `focus_key` is where the focused game is kept (one per chart)."""
     if isinstance(target, list):
         target = target[0] if target else None
-    if target in (None, BACKGROUND) or st.session_state.get("focus") == int(target):
-        st.session_state["focus"] = None
+    if target in (None, BACKGROUND) or st.session_state.get(focus_key) == int(target):
+        st.session_state[focus_key] = None
     else:
-        st.session_state["focus"] = int(target)
+        st.session_state[focus_key] = int(target)
 
 
-def focus_from_chart() -> None:
-    """A click on the line chart (the comparison component's "focus" event)."""
-    on_focus((st.session_state.get("trend") or {}).get("focus"))
+def focus_from_chart(chart_key: str = "trend", focus_key: str = "focus") -> None:
+    """A click on a line chart (the chart component's "focus" event)."""
+    on_focus((st.session_state.get(chart_key) or {}).get("focus"), focus_key)
 
 
-def focus_from_strip() -> None:
+def focus_from_strip(strip_key: str = "strip", focus_key: str = "focus") -> None:
     """A click on the stage bars (a Plotly point selection)."""
-    points = (st.session_state.get("strip") or {}).get("selection", {}).get("points", [])
-    on_focus(points[0].get("customdata") if points else None)
+    points = (st.session_state.get(strip_key) or {}).get("selection", {}).get("points", [])
+    on_focus(points[0].get("customdata") if points else None, focus_key)
 
 
 def reset_comparison_zoom(axis: str) -> None:
@@ -1677,8 +1688,9 @@ with st.sidebar:
             allowed = filter_games(sub, **args)
             shown = [i for i in game_ids if i in allowed]
 
-    # Picked games stay on the chart even if they don't match the filters:
-    # filters only narrow the list of games you can add.
+    # Picked games stay picked when they don't match the filters, but leave the
+    # chart until the filters change (a note says which); options keep them so
+    # their chips don't vanish.
     picked = st.session_state.get("games") or []
     options = [i for i in game_ids if i in shown or i in picked]
     count = (f"{len(shown)} of {len(game_ids)} match the filters" if len(shown) < len(game_ids)
@@ -1690,6 +1702,13 @@ with st.sidebar:
                          label_visibility="collapsed",
                          placeholder="Search for a game to add…" if shown
                          else "No games match the filters")
+    filtered_out = [i for i in ids if i not in shown]
+    if filtered_out:
+        st.markdown(f'<div class="op-hidden">Not shown, outside the filters: '
+                    f'{escape(", ".join(names[i] for i in filtered_out))}</div>',
+                    unsafe_allow_html=True)
+    picked_count = len(ids)
+    ids = [i for i in ids if i in shown]
 
     if len(info):
         chips = {}
@@ -1765,13 +1784,17 @@ with st.container(border=True, key="chart_controls"):
 if not ids:
     with st.container(key="chart_toolbar"):
         curve_control()
-    st.info("Pick a game in the sidebar to start." if shown
+    st.info("Your games are outside these filters. Change a filter, or click “Clear all filters”."
+            if picked_count else
+            "Pick a game in the sidebar to start." if shown
             else "No games match these filters. Remove one, or click “Clear all filters”.")
     st.stop()
 
 ids = [i for i in game_ids if i in ids]  # keep a stable order
 comparison_labels = (
-    {i: wrap(names[i], width=GAME_LABEL_WIDTH, max_lines=2, placeholder="…") for i in ids}
+    # Two lines per name fit a full-height row; with many games, one shortened line.
+    {i: wrap(names[i], width=GAME_LABEL_WIDTH, placeholder="…",
+             max_lines=2 if len(ids) <= STRIP_FULL_ROWS else 1) for i in ids}
     if len(ids) > 1 else None
 )
 slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
@@ -1824,7 +1847,8 @@ with st.container(border=True, key="chart_box"):
         above += 94 + 26 * len(ids)
     elif layout == "One chart":
         above += 24                                  # the "drag to compare" hint
-    least = CHART_MIN_HEIGHT if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2)
+    least = ((CHART_MIN_HEIGHT if len(ids) <= STRIP_FULL_ROWS else CHART_MIN_HEIGHT_MANY)
+             if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2))
     height = f"max({least}px, calc(100vh - {above}px))"
     st.html("<style>"
             # Doubled class names override Streamlit's fixed 450px chart slot.
