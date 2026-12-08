@@ -107,7 +107,8 @@ st.markdown(
     [data-testid="stApp"]{color:#c7d5e0;
       background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(62,126,167,.28) 0%, rgba(27,40,56,0) 70%), #1b2838}
     [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
-    .block-container{max-width:1200px;padding-top:1.4rem;padding-bottom:1rem}
+    /* The chart comes first: narrow side padding (Streamlit's is ~5rem) and a wide cap. */
+    .block-container{max-width:1400px;padding:1.4rem 2rem 1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
     .block-container:has(.op-hero){
       --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
