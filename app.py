@@ -348,6 +348,11 @@ def load_info(mtime: int | None) -> pd.DataFrame:
     return prepare_info(pd.read_csv(INFO_PATH))
 
 
+# A peak flag's hover box wraps its reason at this many characters per line;
+# reasons should fit in FLAG_REASON_LINES lines (tests/test_story.py checks).
+FLAG_REASON_WIDTH = 64
+FLAG_REASON_LINES = 2
+
 PEAK_OUT_COLS = [
     "appid", "day", "peak_date", "label", "reason", "source",
     "players", "pct", "smooth", "smooth_pct", "isHumanVerified",
@@ -1106,7 +1111,7 @@ def add_peak_flags(fig: go.Figure, game: pd.DataFrame, game_peaks: pd.DataFrame 
         count_txt = f" · {p.players:,.0f} peak players" if pd.notna(p.players) else ""
         stats = f"{day_label(int(p.day))} ({p.peak_date:%b %d, %Y}){count_txt}"
         if p.reason:
-            wrapped = "<br>".join(escape(line) for line in wrap(p.reason, width=64))
+            wrapped = "<br>".join(escape(line) for line in wrap(p.reason, width=FLAG_REASON_WIDTH))
             tip = f"{head}<br>{stats}<br>{wrapped}"
         else:
             tip = f"{head}<br>{stats}"
