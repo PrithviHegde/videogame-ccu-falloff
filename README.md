@@ -104,7 +104,7 @@ Peak flags (`⚑ Label`) sit above notable concurrent-player spikes during a gam
      - `isHumanVerified`: start as `False` (or blank) while drafting
 3. **Research and write `reason` and `source`:**
    - Check the game's official Steam news feed (`https://store.steampowered.com/news/app/<appid>`), patch notes, Wikipedia, or gaming press around the spike date to confirm what triggered the surge.
-   - Write a one-sentence `reason` pairing *what launched* with *how player counts moved* (wrap text containing commas in `"double quotes"`), and paste the reference URL in `source`.
+   - Write a one-sentence `reason` pairing *what launched* with *how player counts moved*, **at most about 115 characters** so it fits in two lines of the hover box (`pytest` checks this). Wrap text containing commas in `"double quotes"`, and paste the reference URL in `source`.
 
 ### Evaluating and verifying peak flags
 

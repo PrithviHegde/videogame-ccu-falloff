@@ -106,6 +106,12 @@ def test_peak_annotation_rows_are_readable(app):
     days = pd.to_numeric(peaks["day"], errors="coerce")
     has_when = dates.notna() | days.between(0, 179)
     assert has_when.all(), f"each peak row needs a valid date or day (0-179):\n{peaks[~has_when]}"
+    from textwrap import wrap
+    long = [r for r in peaks["reason"].dropna().astype(str)
+            if len(wrap(r, width=app.FLAG_REASON_WIDTH)) > app.FLAG_REASON_LINES]
+    assert not long, (f"reasons must fit in {app.FLAG_REASON_LINES} lines of the hover box "
+                      f"(about {app.FLAG_REASON_WIDTH * app.FLAG_REASON_LINES - 10} characters):\n"
+                      + "\n".join(long))
     src = peaks["source"].dropna().astype(str).str.strip()
     src = src[src.ne("")]
     assert src.str.startswith("http").all(), "non-empty source must be an http(s) URL"
