@@ -25,7 +25,8 @@ def averages(at: AppTest) -> dict:
 
 def open_with(games: list[int]) -> AppTest:
     at = AppTest.from_file(APP_FILE, default_timeout=120).run()
-    at.multiselect(key="games").set_value(games).run()
+    at.session_state["games"] = games
+    at.run()
     return at
 
 
@@ -56,7 +57,7 @@ def test_click_a_game_to_focus_it_and_click_again_or_elsewhere_to_undo():
 def test_focus_cleared_when_that_game_is_removed():
     at = open_with([ELDEN, CYBERPUNK, WUKONG])
     send_chart_event(at, "focus", CYBERPUNK)
-    at.multiselect(key="games").set_value([ELDEN, WUKONG]).run()
+    at.button(key=f"remove_game_{CYBERPUNK}").click().run()
     assert at.session_state["focus"] is None
     assert len(set(averages(at).values())) == 1
 

@@ -6,6 +6,7 @@ and no red error box is shown.
 """
 import json
 from datetime import date
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -67,6 +68,7 @@ def drag_comparison(at: AppTest, start: float | str, end: float | str) -> None:
 
 # AppIDs in processed/launch_daily.parquet, in build_launch_data.GAMES order.
 ALL_GAMES = [1245620, 1091500, 2358720, 377160, 72850]
+ELDEN, MARVEL, APEX = 1245620, 2767030, 1172470
 # How many games the app has (grows as games are added).
 N_GAMES = pd.read_parquet(Path(APP_FILE).parent / "processed" / "launch_daily.parquet",
                           columns=["appid"])["appid"].nunique()
@@ -75,10 +77,10 @@ N_GAMES = pd.read_parquet(Path(APP_FILE).parent / "processed" / "launch_daily.pa
 def test_default_view_one_game_180_days():
     at = open_app()
     assert_healthy(at)
-    assert at.multiselect(key="games").value == [ALL_GAMES[0]]
+    assert at.session_state["games"] == [ALL_GAMES[0]]
     assert at.slider(key="days").value == 180
     assert not at.button_group(key="axis").proto.disabled
-    assert at.button_group(key="axis").options == ["Since release", "Calendar"]
+    assert at.button_group(key="axis").options == ["Since Release", "Calendar Date"]
     cards = " ".join(m.value for m in at.markdown)
     for stage in ("Launch", "Falloff", "Settled"):   # single-game stage cards
         assert stage in cards
@@ -86,7 +88,8 @@ def test_default_view_one_game_180_days():
 
 def test_comparing_all_games_both_layouts():
     at = open_app()
-    at.multiselect(key="games").set_value(ALL_GAMES).run()
+    at.session_state["games"] = ALL_GAMES
+    at.run()
     for layout in ("One chart", "Side by side"):
         at.button_group(key="layout").set_value(layout).run()
         assert_healthy(at)
@@ -97,9 +100,20 @@ def test_comparing_all_games_both_layouts():
             assert config["doubleClick"] == "reset"
 
 
+def line_colors(figure):
+    colors = {}
+    for trace in figure["data"]:
+        if trace.get("mode") == "lines":
+            name = trace["name"].removesuffix(" · daily peak")
+            color = trace["line"]["color"]
+            assert colors.setdefault(name, color) == color
+    return colors
+
+
 def test_long_game_name_stays_compact_in_comparisons():
     at = open_app()
-    at.multiselect(key="games").set_value([ALL_GAMES[0], 2623190]).run()
+    at.session_state["games"] = [ALL_GAMES[0], 2623190]
+    at.run()
     assert_healthy(at)
     name = "The Elder Scrolls IV: Oblivion Remastered"
     wrapped = "The Elder Scrolls IV:<br>Oblivion Remastered"
@@ -114,7 +128,8 @@ def test_long_game_name_stays_compact_in_comparisons():
     assert name in trace["text"][0]
     assert trace["line"]["color"] == bars[0]["marker"]["color"]
 
-    at.multiselect(key="games").set_value([*ALL_GAMES[:2], 72850, 2623190]).run()
+    at.session_state["games"] = [*ALL_GAMES[:2], 72850, 2623190]
+    at.run()
     at.button_group(key="layout").set_value("Side by side").run()
     assert_healthy(at)
     panels = chart_specs(at)[0]
@@ -163,13 +178,13 @@ def test_calendar_axis_resets_when_adding_games_and_stays_reset_when_removing_th
     at.button_group(key="axis").set_value("Calendar date").run()
     drag_comparison(at, "2022-02-28", "2022-03-13")
 
-    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+    at.selectbox(key="game_search").set_value(ALL_GAMES[1]).run()
     assert_healthy(at)
     assert_calendar_unavailable(at)
     trend, strip = chart_specs(at)
     assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"] == [-1, 180]
 
-    at.multiselect(key="games").set_value(ALL_GAMES[:1]).run()
+    at.button(key=f"remove_game_{ALL_GAMES[1]}").click().run()
     assert_healthy(at)
     axis = at.button_group(key="axis")
     assert not axis.proto.disabled
@@ -190,7 +205,7 @@ def test_calendar_axis_resets_when_adding_games_and_stays_reset_when_removing_th
 ])
 def test_curve_emphasis_changes_only_line_styling(layout, axis, game_count):
     at = open_app()
-    at.multiselect(key="games").set_value(ALL_GAMES[:game_count])
+    at.session_state["games"] = ALL_GAMES[:game_count]
     at.button_group(key="axis").set_value(axis)
     at.run()
     if game_count > 1:
@@ -236,7 +251,8 @@ def test_no_comparison_until_you_drag():
 
 def test_dragging_picks_days_a_and_b_and_zooms():
     at = open_app()
-    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+    at.session_state["games"] = ALL_GAMES[:2]
+    at.run()
     original = chart_specs(at)[0]
     assert original["layout"]["dragmode"] == "select"          # dragging selects, not zooms
     assert not original["layout"].get("annotations")
@@ -256,7 +272,8 @@ def test_dragging_picks_days_a_and_b_and_zooms():
 
 def test_comparison_survives_reruns_tab_visits_and_layout_switches():
     at = open_app()
-    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+    at.session_state["games"] = ALL_GAMES[:2]
+    at.run()
     drag_comparison(at, 5, 12)
     trend = chart_specs(at)[0]
 
@@ -279,7 +296,8 @@ def test_comparison_survives_reruns_tab_visits_and_layout_switches():
 
 def test_dragging_within_one_day_compares_that_day_with_itself():
     at = open_app()
-    at.multiselect(key="games").set_value(ALL_GAMES[:2]).run()
+    at.session_state["games"] = ALL_GAMES[:2]
+    at.run()
     drag_comparison(at, 4.8, 5.2)
     layout = chart_specs(at)[0]["layout"]
     assert layout["xaxis"]["range"] == [4.5, 5.5]
@@ -388,7 +406,8 @@ def test_comparison_summary_is_above_chart_and_shows_all_games():
 
     games = [*ALL_GAMES, 1086940, 1716740, 2623190]
     for count in (3, 4, 8):
-        at.multiselect(key="games").set_value(games[:count]).run()
+        at.session_state["games"] = games[:count]
+        at.run()
         assert_healthy(at)
         summary = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
         assert summary.count('<th scope="row">') == count
@@ -398,7 +417,8 @@ def test_comparison_summary_is_above_chart_and_shows_all_games():
 @pytest.mark.parametrize("games", [[], ALL_GAMES[1:2], ALL_GAMES[1:3]])
 def test_dashboard_settings_survive_a_story_tab_visit(games):
     at = open_app()
-    at.multiselect(key="games").set_value(games).run()
+    at.session_state["games"] = games
+    at.run()
     # Filters the picked games match, so they stay on the chart.
     at.slider(key="f_price").set_value((50, 70))
     at.slider(key="f_year").set_value((2015, 2025))
@@ -417,18 +437,17 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     at.run()
     assert_healthy(at)
     assert at.button_group(key="story")
-    assert not at.multiselect
+    assert not at.sidebar.children
     at.run()  # Staying in Data Story for another rerun also keeps the dashboard state.
 
     at.session_state["view"] = "Interactive"
     at.run()
     assert_healthy(at)
-    picker = at.multiselect(key="games")
-    assert picker.value == games
-    if games:
-        # The browser remounts the picker with no previous widget state.
-        assert picker.proto.set_value
-        assert list(picker.proto.raw_values) == picker.values
+    assert at.session_state["games"] == games
+    assert at.sidebar.selectbox(key="game_search").value is None
+    assert [button.key for button in at.sidebar.button if button.key.startswith("remove_game_")] == [
+        f"remove_game_{appid}" for appid in games
+    ]
     assert at.slider(key="f_price").value == (50, 70)
     assert at.slider(key="f_year").value == (2015, 2025)
     assert at.selectbox(key="f_genre").value == "RPG"
@@ -450,40 +469,109 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
 def test_no_games_selected():
     at = open_app()
     at.button_group(key="axis").set_value("Calendar date").run()
-    at.multiselect(key="games").set_value([]).run()
+    at.button(key=f"remove_game_{ELDEN}").click().run()
     assert_healthy(at)
     assert at.info
     assert_calendar_unavailable(at)
-    at.multiselect(key="games").set_value(ALL_GAMES[:1]).run()
+    at.selectbox(key="game_search").set_value(ELDEN).run()
     assert_healthy(at)
     assert not at.button_group(key="axis").proto.disabled
     assert at.button_group(key="axis").value == "Days since release"
 
 
-def test_filters_start_open_and_list_every_game():
+def test_explorer_controls_are_in_the_sidebar_and_filters_start_closed():
     at = open_app()
     assert_healthy(at)
-    assert at.selectbox(key="f_genre").value == "All genres"
-    assert at.slider(key="f_price").value == (0, 70)
-    assert len(at.multiselect(key="games").options) == N_GAMES
-    assert not at.button                                         # no "Clear all" until a filter is on
+    assert not at.main.multiselect and not at.main.selectbox and not at.main.slider
+    assert not at.main.button_group
+    controls = next(node for node in at.sidebar.get("flex_container") if node.key == "game_controls")
+    picker = controls.selectbox(key="game_search")
+    assert len(picker.options) == N_GAMES - 1
+    assert "Elden Ring" not in picker.options
+    assert picker.options == sorted(picker.options, key=str.casefold)
+    assert picker.proto.placeholder == "Search games..."
+    assert any("SELECTED · 1/8" in node.proto.body for node in controls.get("html"))
+    filters = next(expander for expander in controls.expander if expander.label == "Game Filters")
+    assert not filters.proto.expanded
+    assert {slider.key for slider in filters.slider} == {"f_price", "f_year"}
+    assert {selectbox.key for selectbox in filters.selectbox} == {"f_genre", "f_mode"}
+    assert filters.selectbox(key="f_genre").value == "All genres"
+    assert filters.slider(key="f_price").value == (0, 70)
+    settings = next(node for node in at.sidebar.get("flex_container") if node.key == "display_settings")
+    assert any("Display Settings" in node.proto.body for node in settings.get("html"))
+    assert settings.slider(key="days")
+    assert {group.key for group in settings.button_group} == {"units", "axis", "curve"}
+    assert all(button.key != "clear_filters" for button in at.button)
+
+
+def test_compact_game_list_add_remove_and_clear():
+    at = open_app()
+    games = [ELDEN, MARVEL, APEX, 2623190, *ALL_GAMES[1:]]
+    observed_colors = {}
+    for count, appid in enumerate(games, start=1):
+        if count > 1:
+            at.selectbox(key="game_search").set_value(appid).run()
+        assert_healthy(at)
+        picker = at.selectbox(key="game_search")
+        assert picker.value is None
+        if count > 1:
+            assert picker.proto.set_value
+        assert at.session_state["games"] == games[:count]
+        assert len(picker.options) == N_GAMES - count
+        assert picker.disabled == (count == 8)
+        if count in (1, 3, 5, 8):
+            assert any(f"SELECTED · {count}/8" in node.proto.body for node in at.sidebar.get("html"))
+            buttons = [b for b in at.sidebar.button if b.key.startswith("remove_game_")]
+            assert [b.key for b in buttons] == [f"remove_game_{game}" for game in games[:count]]
+            line_map = line_colors(chart_specs(at)[0])
+            for button in buttons:
+                name = button.label.removeprefix("Remove ")
+                color = line_map[name]
+                title = escape(name)
+                assert any(f'title="{title}" style="--op-game-color:{color}">{title}</div>' in node.proto.body
+                           for node in at.sidebar.get("html"))
+                assert name not in picker.options
+                assert observed_colors.setdefault(name, color) == color
+
+    at.button(key=f"remove_game_{MARVEL}").click().run()
+    assert_healthy(at)
+    assert at.session_state["games"] == [game for game in games if game != MARVEL]
+    picker = at.selectbox(key="game_search")
+    assert not picker.disabled and "Marvel Rivals" in picker.options
+    assert line_colors(chart_specs(at)[0]) == {name: color for name, color in observed_colors.items()
+                                              if name != "Marvel Rivals"}
+
+    at.button(key="clear_games").click().run()
+    assert_healthy(at)
+    assert at.session_state["games"] == []
+    assert at.button(key="clear_games").disabled
+    assert len(at.selectbox(key="game_search").options) == N_GAMES
+    assert any("SELECTED · 0/8" in node.proto.body for node in at.sidebar.get("html"))
+    assert any("Pick a game in the sidebar" in item.value for item in at.info)
+    assert not chart_payloads(at)
 
 
 def test_filters_take_non_matching_picked_games_off_the_chart():
     at = open_app()                                              # Elden Ring picked
     at.selectbox(key="f_genre").set_value("Sports").run()        # Elden Ring isn't Sports
     assert_healthy(at)
-    games = at.multiselect(key="games")
-    assert games.value == [1245620]                              # still picked...
-    assert set(games.options) == {"Elden Ring", "Rocket League"} # picked + the one match
-    assert not chart_payloads(at)                                # ...but not on the chart
-    sidebar = " ".join(m.value for m in at.sidebar.markdown)
-    assert "outside the filters" in sidebar and "Elden Ring" in sidebar
+    assert at.session_state["games"] == [ELDEN]
+    assert at.selectbox(key="game_search").options == ["Rocket League"]
+    assert not chart_payloads(at)
+    sidebar = " ".join(node.proto.body for node in at.sidebar.get("html"))
+    assert 'class="op-selected-game-title" title="Elden Ring"' in sidebar
+    assert "outside the filters: Elden Ring" in sidebar
     assert f"1 of {N_GAMES} match the filters" in sidebar
-    assert any("outside these filters" in i.value for i in at.info)
+    assert any("outside these filters" in item.value for item in at.info)
+
+    at.selectbox(key="game_search").set_value(252950).run()
+    assert_healthy(at)
+    assert at.session_state["games"] == [ELDEN, 252950]
+    visible = line_colors(chart_specs(at)[0])
+    assert set(visible) == {"Rocket League"}
 
     at.button(key="clear_filters").click().run()
-    assert chart_payloads(at)                                    # back on the chart
+    assert line_colors(chart_specs(at)[0]) == {"Elden Ring": "#1a9fff", **visible}
 
 
 def test_genre_counts_follow_other_filters():
@@ -499,7 +587,8 @@ def test_filters_narrow_the_game_list():
     at = open_app()
     at.selectbox(key="f_mode").set_value("Multiplayer").run()
     assert_healthy(at)
-    options = at.multiselect(key="games").options
+    options = at.selectbox(key="game_search").options
+    assert options == sorted(options, key=str.casefold)
     assert "Factorio" in options                  # "Both" counts as multiplayer too
     assert "Skyrim" not in " ".join(options)
 
@@ -508,12 +597,17 @@ def test_clear_all_resets_every_filter_including_sliders():
     at = open_app()
     at.slider(key="f_price").set_value((0, 0)).run()             # free games only
     at.slider(key="f_year").set_value((2020, 2022)).run()
+    pills = {node.proto.body for node in at.sidebar.get("html") if 'class="op-range-value"' in node.proto.body}
+    assert pills == {'<span class="op-range-value">$0–$0</span>',
+                     '<span class="op-range-value">2020–2022</span>'}
     at.selectbox(key="f_mode").set_value("Single-player").run()
     assert_healthy(at)
-    assert any("No games match" in i.value for i in at.info) or at.multiselect(key="games").value
+    assert any("No games match" in i.value for i in at.info) or at.session_state["games"]
     at.button(key="clear_filters").click().run()
     assert_healthy(at)
     assert at.slider(key="f_price").value == (0, 70)
     assert at.slider(key="f_year").value[0] <= 2011
     assert at.selectbox(key="f_mode").value == "All game types"
-    assert len(at.multiselect(key="games").options) == N_GAMES
+    assert len(at.selectbox(key="game_search").options) == N_GAMES - 1
+    assert any('<span class="op-range-value">$0–$70</span>' == node.proto.body
+               for node in at.sidebar.get("html"))
