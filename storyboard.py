@@ -19,7 +19,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from stories import EVENTS, RANKING, SOON, STORIES, Story
+import multiplayer_story
+from stories import EVENTS, MONTHLY, RANKING, SOON, STORIES, Story
 
 EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
 EVENT_WINDOW = 7          # days compared before and after an event
@@ -40,6 +41,7 @@ class Slide:
     title: str
     figs: list[go.Figure]
     body: str                 # the writeup, as markdown
+    content: Callable[[], None] | None = None
 
 
 @dataclass
@@ -446,6 +448,9 @@ def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = N
         with st.container(key=f"section_{story.id}_{n}"):
             st.markdown(f'<div class="op-section">{escape(slide.title)}</div>',
                         unsafe_allow_html=True)
+            if slide.content is not None:
+                slide.content()
+                continue
             for k, fig in enumerate(slide.figs):
                 show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")
             with st.container(border=True):
@@ -466,6 +471,20 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     story = by_id[picked]
     st.markdown(f'<div class="op-name">{escape(story.title)}</div>', unsafe_allow_html=True)
     st.markdown(story.intro)
+
+    if story.kind == MONTHLY:
+        try:
+            monthly = multiplayer_story.load_monthly(multiplayer_story.MONTHLY_PATH)
+        except (OSError, ValueError) as exc:
+            st.info(f"Multiplayer Longevity needs a readable processed/multiplayer_monthly.parquet. {exc}")
+            return
+        if monthly.empty:
+            st.info("No complete SteamCharts months are available in processed/multiplayer_monthly.parquet.")
+            return
+        builders = [lambda title=title, content=content: Slide(title, [], "", content=content)
+                    for title, content in multiplayer_story.sections(monthly, lib, CHART_CONFIG)]
+        show_article(story, builders, lib)
+        return
 
     if story.kind == SOON:
         st.info("This story isn't set up yet. Give it a list of games in `stories.py` "

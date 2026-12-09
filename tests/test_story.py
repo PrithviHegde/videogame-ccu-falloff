@@ -12,7 +12,7 @@ from streamlit.testing.v1 import AppTest
 
 import storyboard
 from build_launch_data import GAMES
-from stories import EVENT_TYPES, EVENTS, RANKING, SOON, STORIES
+from stories import EVENT_TYPES, EVENTS, MONTHLY, RANKING, SOON, STORIES
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_FILE = str(ROOT / "app.py")
@@ -75,7 +75,7 @@ def test_stories_use_known_games():
     unknown = {a for s in STORIES for a in s.games} - set(GAMES)
     assert not unknown, f"stories.py lists AppIDs missing from GAMES in build_launch_data.py: {unknown}"
     assert len({s.id for s in STORIES}) == len(STORIES)
-    assert all(s.kind in (RANKING, EVENTS, SOON) for s in STORIES)
+    assert all(s.kind in (RANKING, EVENTS, MONTHLY, SOON) for s in STORIES)
 
 
 @pytest.fixture(scope="module")
