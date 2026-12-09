@@ -24,12 +24,14 @@ from stories import EVENTS, RANKING, SOON, STORIES, Story
 EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
 EVENT_WINDOW = 7          # days compared before and after an event
 EVENT_MIN_DAYS = 4        # days with data needed on each side
-# Chart sizes for the article. Line charts over time read best at about 2:1
-# (width:height); story charts are ~1,300 px wide, so ~620 px tall.
-CHART_HEIGHT = 620
-PANEL_ROW_HEIGHT = 320    # per row of small multiples
-STRIP_ROW = 48            # per game in the stage bars
-TICK_SIZE, TITLE_SIZE, TEXT_SIZE, NAME_SIZE = 15, 17, 15, 16
+# Chart sizes for the article. A chart plus its heading should fit in one
+# laptop screen (~55-60% of it), so ~520 px tall (~2.5:1 at the article's
+# ~1,300 px width). Chart text is a step below the 16 px body text (85-90%),
+# so it supports the writeup instead of competing with it.
+CHART_HEIGHT = 520
+PANEL_ROW_HEIGHT = 280    # per row of small multiples
+STRIP_ROW = 40            # per game in the stage bars
+TICK_SIZE, TITLE_SIZE, TEXT_SIZE, NAME_SIZE = 14, 15, 14, 15
 CHART_CONFIG = {"displayModeBar": False, "responsive": True}   # no toolbar, as on the dashboard
 
 
