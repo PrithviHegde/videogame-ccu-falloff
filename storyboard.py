@@ -59,7 +59,7 @@ class Ctx:
         return self.lib.compact(self.stages[appid]["peak"])
 
 
-# Marks on a figure (layout.meta) for show_slides: a line chart where clicking a
+# Marks on a figure (layout.meta) for show_chart: a line chart where clicking a
 # game focuses it, and the stage bars under it, which do the same.
 FOCUS_CHART, FOCUS_STRIP = "focus-chart", "focus-strip"
 
@@ -397,10 +397,6 @@ def event_slides(c: Ctx) -> list[Callable[[], Slide]]:
 
 # ------------------------------- page -------------------------------
 
-def step_page(key: str, step: int, count: int) -> None:
-    st.session_state[key] = min(max(st.session_state.get(key, 0) + step, 0), count - 1)
-
-
 def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
     """One slide chart. Line charts with several games use the dashboard's chart
     component, so clicking a line or a legend name focuses that game and clicking
@@ -418,25 +414,18 @@ def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
         st.plotly_chart(fig, width="stretch", config=CHART_CONFIG, key=key)
 
 
-def show_slides(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
-    key = f"page_{story.id}"
-    count = len(builders)
-    page = min(st.session_state.get(key, 0), count - 1)
-    st.session_state[key] = page
-    slide = builders[page]()
-    prev_col, mid_col, next_col = st.columns([1, 14, 1], vertical_alignment="center", gap="small")
-    prev_col.button("‹", key=f"prev_{story.id}", on_click=step_page, args=(key, -1, count),
-                    disabled=page == 0, width="stretch", help="Previous page")
-    next_col.button("›", key=f"next_{story.id}", on_click=step_page, args=(key, 1, count),
-                    disabled=page == count - 1, width="stretch", help="Next page")
-    with mid_col:
-        dots = " ".join("●" if i == page else "○" for i in range(count))
-        st.markdown(f'<div class="op-name">{escape(slide.title)}</div>', unsafe_allow_html=True)
-        st.caption(f"Page {page + 1} of {count}   {dots}")
-        for n, fig in enumerate(slide.figs):
-            show_chart(lib, fig, f"story_{story.id}_{page}_{n}", f"focus_{story.id}")
-    with st.container(border=True):
-        st.markdown(slide.body)
+def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
+    """The whole story as one scrolling article: each section (a former page) is
+    its heading, its chart(s), then its writeup, one after another."""
+    for n, build in enumerate(builders):
+        slide = build()
+        with st.container(key=f"section_{story.id}_{n}"):
+            st.markdown(f'<div class="op-section">{escape(slide.title)}</div>',
+                        unsafe_allow_html=True)
+            for k, fig in enumerate(slide.figs):
+                show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")
+            with st.container(border=True):
+                st.markdown(slide.body)
 
 
 def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
@@ -491,4 +480,4 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     if not builders:
         st.info("No pages yet: add events for these games to data/story_events.csv.")
         return
-    show_slides(story, builders, lib)
+    show_article(story, builders, lib)

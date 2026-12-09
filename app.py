@@ -139,6 +139,10 @@ st.markdown(
     [data-testid="stMarkdownContainer"]:has(> .op-hero){margin-bottom:0!important}
     .op-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:2.1rem;color:#ffffff;
       font-weight:700;letter-spacing:.005em;line-height:1.15}
+    /* Data Story: each story is one article; sections are separated by a rule. */
+    .op-section{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.75rem;color:#ffffff;
+      font-weight:700;line-height:1.15;border-top:1px solid #2a3f55;padding-top:1.4rem;margin-top:1.2rem}
+    [data-testid="stMarkdownContainer"]:has(> .op-section){margin-bottom:0!important}
     [data-testid="stWidgetLabel"] p,[data-testid="stWidgetLabel"] label{font-size:1rem!important;
       color:#c7d5e0!important}
     [data-testid="stMarkdownContainer"] p,[data-testid="stMarkdownContainer"] li{font-size:1.02rem}
