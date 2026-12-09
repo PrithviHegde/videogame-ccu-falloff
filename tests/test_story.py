@@ -134,7 +134,7 @@ def test_dashboard_is_still_the_first_tab():
     at = AppTest.from_file(APP_FILE, default_timeout=120).run()
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
-    assert at.multiselect(key="games")          # the dashboard's game picker is on screen
+    assert at.sidebar.selectbox(key="game_search")
     assert {group.key for group in at.button_group} == {"units", "axis", "curve"}
 
 
@@ -142,7 +142,7 @@ def test_story_tab_shows_a_story_and_hides_the_dashboard():
     at = story_tab()
     assert_healthy(at)
     assert at.button_group(key="story").value == STORIES[0].id
-    assert len(at.multiselect) == 0                          # no dashboard picker on this tab
+    assert not at.sidebar.children
     assert "What you're looking at:" in " ".join(m.value for m in at.markdown)
 
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 import colorsys
 from datetime import date
 from functools import partial
+from hashlib import blake2s
 from html import escape
 from pathlib import Path
 import math
@@ -83,6 +84,40 @@ DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
 # and contrast on the navy background (dataviz palette checks); slot 1 is Steam blue.
 PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
 MAX_GAMES = len(PALETTE)
+# Fixed dashboard colors by Steam AppID. Keep the original colors for the first
+# eight games and use nearby hues with different brightness for the wider catalog.
+GAME_COLORS = {
+    1245620: PALETTE[0],  # Elden Ring
+    1091500: PALETTE[1],  # Cyberpunk 2077
+    2358720: PALETTE[2],  # Black Myth: Wukong
+    377160: PALETTE[3],   # Fallout 4
+    72850: PALETTE[4],    # Skyrim
+    1086940: PALETTE[5],  # Baldur's Gate 3
+    1716740: PALETTE[6],  # Starfield
+    2623190: PALETTE[7],  # Oblivion Remastered
+    2767030: "#f28f82",   # Marvel Rivals
+    582160: "#72bce7",    # Assassin's Creed Origins
+    22380: "#c1a9fa",     # Fallout: New Vegas
+    252950: "#82d065",    # Rocket League
+    367520: "#f196ce",    # Hollow Knight
+    1151340: "#58bed1",   # Fallout 76
+    1172470: "#40d8bd",   # Apex Legends
+    1222140: "#f3ab64",   # Detroit: Become Human
+    427520: "#cfcd54",    # Factorio
+    990080: "#c5a3ec",    # Hogwarts Legacy
+    578080: "#dc9e48",    # PUBG: Battlegrounds
+    730: "#f1df8b",       # Counter-Strike 2
+    2807960: "#8a9df4",   # Battlefield 6
+    3241660: "#f3c77c",   # R.E.P.O.
+    1966720: "#ea6faf",   # Lethal Company
+    4704690: "#68c895",   # MECCHA CHAMELEON
+    739630: "#8caee8",    # Phasmophobia
+    3527290: "#e78b53",   # PEAK
+    1599340: "#e4c052",   # Lost Ark
+    2074920: "#b17ce8",   # The First Descendant
+    2139460: "#b4d872",   # Once Human
+    2429640: "#72abf0",   # Throne and Liberty
+}
 # Stage colors follow Steam's review colors: blue = positive (growth),
 # orange-red = negative (falloff), gold = mixed (settled).
 GROWTH_INK = "#66c0f4"
@@ -150,18 +185,10 @@ st.markdown(
     .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
     .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
     .op-hidden{font-size:.95rem;color:#f08c5c;margin-top:-.4rem}
-    /* The game picker grows with the games in it, so every chip's × stays reachable
-       (Streamlit caps it at a few rows and scrolls the rest out of sight). */
-    [data-testid="stSidebar"] .st-key-games div:has(> [data-testid="stMultiSelectTagsContainer"]),
-    [data-testid="stSidebar"] .st-key-games [data-testid="stMultiSelectTagsContainer"]{max-height:none!important}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
-    .st-key-chart_controls,.st-key-chart_box,.op-card{
+    .st-key-chart_box,.op-card{
       background:var(--op-panel-bg);border:1px solid var(--op-panel-border);
       border-radius:var(--op-panel-radius);padding:var(--op-panel-padding);box-shadow:var(--op-panel-shadow)
-    }
-    .st-key-chart_controls{container:chart-controls / inline-size}
-    .st-key-chart_controls [data-testid="stHorizontalBlock"]{
-      gap:clamp(.75rem,1.5vw,1.5rem)
     }
     .op-axis{min-width:0;margin:0;padding:0;border:0}
     .op-axis legend{padding:0;margin-bottom:.25rem;font-size:1rem}
@@ -179,26 +206,6 @@ st.markdown(
     .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
     .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
     .op-axis-note{margin:.25rem 0 0;color:#8f98a0;font-size:.85rem;line-height:1.3}
-    @container chart-controls (max-width:60rem){
-      .st-key-chart_controls [data-testid="stButtonGroup"] button{
-        min-width:0;padding-inline:.35rem;font-size:.9rem
-      }
-      .st-key-chart_controls [data-testid="stButtonGroup"] button p{font-size:inherit}
-    }
-    @container chart-controls (max-width:32rem){
-      .st-key-chart_controls [data-testid="stHorizontalBlock"]{
-        display:grid;grid-template-columns:minmax(0,1fr) minmax(8.5rem,1fr);gap:.5rem .75rem
-      }
-      .st-key-chart_controls [data-testid="stColumn"]{width:auto;min-width:0}
-      .st-key-chart_controls [data-testid="stColumn"]:last-child{grid-column:1 / -1}
-    }
-    @container chart-controls (max-width:24rem){
-      .st-key-chart_controls [data-testid="stWidgetLabel"] p{font-size:.92rem!important}
-      .st-key-chart_controls .st-key-units button{padding-inline:.3rem;font-size:.85rem}
-    }
-    .st-key-chart_toolbar [data-testid="stHorizontalBlock"]{flex-wrap:wrap;gap:.4rem .9rem}
-    .st-key-chart_toolbar [data-testid="stColumn"]{flex:0 0 auto;width:auto;min-width:0}
-    .st-key-chart_toolbar [data-testid="stColumn"]:last-child{margin-inline-start:auto}
     .st-key-chart_box .st-key-strip{margin-top:-.75rem}
     .op-stages{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
       gap:10px;align-items:stretch;margin:0}
@@ -254,17 +261,6 @@ st.markdown(
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
     section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2a3f55}
-    .op-side{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.7rem;font-weight:700;
-      color:#ffffff;letter-spacing:.03em;text-transform:uppercase;line-height:1.15;
-      padding-bottom:10px;border-bottom:1px solid #2a3f55;margin:0 0 8px}
-    /* Sidebar sections: "Select games" in Steam's light blue, the main action;
-       "Filters" quieter, a step below. */
-    .op-side-pick{color:#66c0f4;border-bottom:none;padding-bottom:0;margin-bottom:2px}
-    .op-side-filters{font-size:1.35rem;color:#c7d5e0;margin-top:1.1rem}
-    [data-testid="stMarkdownContainer"]:has(> .op-side){margin-bottom:0!important}
-    /* The picker reads as "type here": a light-blue outline. */
-    [data-testid="stSidebar"] .st-key-games div:has(> [data-testid="stMultiSelectTagsContainer"]){
-      border-color:rgba(102,192,244,.6)!important}
     /* Tabs styled like Steam's store navigation. */
     [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2a3f55}
     [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
@@ -831,16 +827,12 @@ def desaturate_flag_colors(hex_color: str, sat_scale: float = 0.60,
     return fill_hex, stroke_hex
 
 
-def assign_colors(selected: list[int], previous: dict[int, int], slots: int) -> dict[int, int]:
-    """Palette slot per selected game. A game keeps its slot while it stays
-    selected, so adding or removing a game never repaints the others; a new
-    game takes the lowest free slot."""
-    kept = {a: k for a, k in previous.items() if a in selected and k < slots}
-    free = [k for k in range(slots) if k not in kept.values()]
-    for appid in selected:
-        if appid not in kept and free:
-            kept[appid] = free.pop(0)
-    return kept
+def game_color(appid: int) -> str:
+    """Stable dashboard color, with a deterministic fallback for new AppIDs."""
+    if appid in GAME_COLORS:
+        return GAME_COLORS[appid]
+    digest = blake2s(str(appid).encode("ascii"), digest_size=4).digest()
+    return PALETTE[int.from_bytes(digest, "big") % len(PALETTE)]
 
 
 # Focus, with several games on one chart: clicking a game's line (or its stage
@@ -1487,11 +1479,6 @@ def show_comparison(result: pd.DataFrame, names: dict, colors: dict,
             '<p class="op-ab-hint">Drag to compare and zoom · Double-click to reset.</p>')
 
 
-def curve_control() -> str:
-    return st.segmented_control("Emphasize", [AVERAGE, DAILY_PEAK], required=True, key="curve",
-                                label_visibility="collapsed")
-
-
 def stage_cards(s: dict, accent: str) -> str:
     """Three cards in reading order: a heading, then a big number with its context
     on the same line. Extra detail is in each card's hover tooltip."""
@@ -1620,7 +1607,6 @@ tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on
 data = load_data(DATA_PATH.stat().st_mtime_ns)
 names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
-colors = {}   # set once the games are picked (see assign_colors)
 stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
 FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
 state = st.session_state
@@ -1638,6 +1624,74 @@ if tab_story.open:
 
 # Write the saved values before creating the widgets so Streamlit sends them to the browser.
 state.update(state.pop("dashboard_state", {}))
+
+# Interactive sidebar styles are emitted only on the Interactive tab.
+st.html("""
+    <style>
+    :is(.st-key-game_controls,.st-key-display_settings) .op-side-heading{
+      font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.45rem;font-weight:700;
+      line-height:1.05;text-transform:uppercase;letter-spacing:.065em;margin:0
+    }
+    .st-key-game_controls .op-side-heading{color:#66c0f4!important}
+    .st-key-display_settings{margin-top:.25rem;padding-top:1rem;border-top:1px solid rgba(126,156,185,.18)}
+    .st-key-display_settings .op-side-heading{font-size:1.22rem}
+    .st-key-game_controls [data-testid="stExpander"] summary{padding:.45rem .65rem}
+    .st-key-game_controls .st-key-selected_games{gap:0}
+    .st-key-selected_games :is(.st-key-selected_games_header,[class*="st-key-selected_game_row_"]){
+      display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.3rem;min-height:29px
+    }
+    .st-key-selected_games [data-testid="stElementContainer"]{min-width:0}
+    .st-key-selected_games .op-selected-games-count{color:#a7b3bf;font-size:.75rem;letter-spacing:.06em;white-space:nowrap}
+    .st-key-selected_games .op-selected-game-title{
+      margin:0;border-inline-start:3px solid var(--op-game-color);padding-inline-start:.5rem;
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem;font-weight:400;line-height:1.2rem
+    }
+    .st-key-selected_games [class*="st-key-selected_game_row_"]:hover{background:rgba(126,156,185,.08)}
+    .st-key-selected_games button{
+      height:28px;min-height:28px;min-width:0;padding:0 .3rem;color:#a7b3bf
+    }
+    .st-key-selected_games_header button p{font-size:.8rem}
+    .st-key-selected_games [class*="st-key-selected_game_row_"] button{width:28px;position:relative}
+    /* Keep the game's name in the remove button's accessible label. */
+    .st-key-selected_games [class*="st-key-selected_game_row_"] button [data-testid="stMarkdownContainer"]{
+      position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+    }
+    .st-key-selected_games [class*="st-key-selected_game_row_"] button::after{content:"×";font-size:1.1rem}
+    .st-key-selected_games button:not(:disabled):is(:hover,:focus-visible){color:#e4edf5;background:#223449}
+    /* Share the slider's label row with the range pill so native help stays on the label. */
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range){
+      display:grid;grid-template-columns:minmax(0,1fr);min-width:0
+    }
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) > [data-testid="stElementContainer"]{
+      grid-area:1 / 1;min-width:0
+    }
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) > [data-testid="stElementContainer"]:has(.op-range-value){
+      width:auto;justify-self:end;align-self:start;pointer-events:none
+    }
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stWidgetLabel"]{
+      min-height:1.5rem;margin-bottom:0;padding-inline-end:var(--op-range-pill-space,4.6rem);
+      overflow-wrap:anywhere
+    }
+    .st-key-game_controls .st-key-f_price_range{--op-range-pill-space:4rem}
+    .st-key-game_controls .op-range-value{
+      display:block;margin-top:.1rem;padding:.15rem .45rem;border-radius:999px;
+      background:#223449;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
+    }
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderTickBar"]{display:none}
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range)
+      :not([data-dragging],[data-focus-visible]) > [data-testid="stSliderThumbValue"]{visibility:hidden}
+    .st-key-display_settings [data-testid="stButtonGroup"] button{
+      min-width:0;min-height:34px;padding-inline:.35rem;font-size:.85rem
+    }
+    .st-key-display_settings button[data-variant="segmented_control"]:not([data-selected]){
+      background:#172535;border-block-color:#273a4e;border-inline-end-color:#273a4e
+    }
+    .st-key-display_settings button[data-variant="segmented_control"]:not([data-selected]):hover{
+      background:#203247;border-block-color:#3a5066;border-inline-end-color:#3a5066
+    }
+    .st-key-display_settings [data-testid="stButtonGroup"] button p{font-size:inherit}
+    </style>
+    """)
 
 st.markdown(
     '<div class="op-hero">How fast do players leave after launch?</div>',
@@ -1675,6 +1729,15 @@ def mark(label: str, changed: bool) -> str:
     return f"{label} :blue[●]" if changed else label
 
 
+def range_filter(label: str, bounds: tuple[int, int], *, key: str, changed: bool,
+                 step: int = 1, format: str = "%d", help: str | None = None) -> None:
+    with st.container(key=f"{key}_range", gap=None):
+        low, high = st.slider(mark(label, changed), *bounds, key=key,
+                              step=step, format=format, help=help)
+        st.html(f'<span class="op-range-value">{format % low}–{format % high}</span>',
+                width="content")
+
+
 DEFINITIONS = """
 **Launch peak**: the most people playing at the same time, and the day it happened.
 
@@ -1691,48 +1754,88 @@ compared with launch week (days 0–6).
 line is a 7-day average, which evens out weekends.
 """
 
-if "games" not in st.session_state:
-    st.session_state["games"] = game_ids[:1]
+def select_game(options: list[int]) -> None:
+    state = st.session_state
+    appid = state["game_search"]
+    selected = state["games"]
+    if appid in options and appid not in selected and len(selected) < MAX_GAMES:
+        state["games"] = [*selected, appid]
+    state["game_search"] = None
 
-# ---- Sidebar: game search first, then the filters ----
+
+def remove_game(appid: int) -> None:
+    st.session_state["games"] = [game for game in st.session_state["games"] if game != appid]
+
+
+def clear_games() -> None:
+    st.session_state["games"] = []
+
+
+# Retain selections from sessions that previously stored them in the multiselect.
+picked = [appid for appid in state.get("games", game_ids[:1]) if appid in names]
+state["games"] = picked
+
+# Filters narrow additions and plotted games. The list retains every selection.
 shown = game_ids
-with st.sidebar:
-    if len(info):
-        for key, default in DEFAULTS.items():      # first load
-            state.setdefault(key, default)
-        args = filter_args(state["f_genre"], state["f_mode"], state["f_year"], state["f_price"],
-                           year_span, price_span)
-        changed = {"f_price": args["prices"] is not None, "f_year": args["years"] is not None,
-                   "f_genre": bool(args["genres"]), "f_mode": bool(args["modes"])}
-        if any(changed.values()):
-            allowed = filter_games(sub, **args)
-            shown = [i for i in game_ids if i in allowed]
+if len(info):
+    for key, default in DEFAULTS.items():
+        state.setdefault(key, default)
+    args = filter_args(state["f_genre"], state["f_mode"], state["f_year"], state["f_price"],
+                       year_span, price_span)
+    changed = {"f_price": args["prices"] is not None, "f_year": args["years"] is not None,
+               "f_genre": bool(args["genres"]), "f_mode": bool(args["modes"])}
+    if any(changed.values()):
+        allowed = filter_games(sub, **args)
+        shown = [appid for appid in game_ids if appid in allowed]
 
-    # Picked games stay picked when they don't match the filters, but leave the
-    # chart until the filters change (a note says which); options keep them so
-    # their chips don't vanish.
-    picked = st.session_state.get("games") or []
-    options = [i for i in game_ids if i in shown or i in picked]
-    count = (f"{len(shown)} of {len(game_ids)} match the filters" if len(shown) < len(game_ids)
-             else f"All {len(game_ids)} games")
-    # Two sections: picking games first (the accent heading), then the filters.
-    st.markdown(f'<div class="op-side op-side-pick">Select games</div>'
-                f'<div class="op-picksub">{count}</div>', unsafe_allow_html=True)
-    ids = st.multiselect("Select games", options=options, key="games", format_func=names.get,
-                         max_selections=MAX_GAMES,
-                         label_visibility="collapsed",
-                         placeholder="Search for a game to add…" if shown
-                         else "No games match the filters")
-    filtered_out = [i for i in ids if i not in shown]
+ids = [appid for appid in game_ids if appid in picked and appid in shown]
+colors = {appid: game_color(appid) for appid in picked}
+with st.sidebar.container(key="game_controls", gap="small"):
+    st.html('<h2 class="op-side-heading">Game Explorer</h2>')
+    options = sorted((appid for appid in shown if appid not in picked),
+                     key=lambda appid: names[appid].casefold())
+    st.selectbox("Search games", options, index=None, key="game_search", format_func=names.get,
+                 placeholder="Search games...", label_visibility="collapsed", filter_mode="contains",
+                 disabled=len(picked) >= MAX_GAMES or not options, on_change=select_game, args=(options,))
+
+    with st.container(key="selected_games", gap=None):
+        with st.container(key="selected_games_header", gap=None):
+            st.html(f'<div class="op-selected-games-count">SELECTED · {len(picked)}/{MAX_GAMES}</div>')
+            st.button("Clear all", key="clear_games", type="tertiary", width="content",
+                      disabled=not picked, on_click=clear_games)
+        for appid in picked:
+            name = escape(names[appid])
+            with st.container(key=f"selected_game_row_{appid}", gap=None):
+                st.html(f'<div class="op-selected-game-title" title="{name}" '
+                        f'style="--op-game-color:{colors[appid]}">{name}</div>')
+                st.button(f"Remove {names[appid]}", key=f"remove_game_{appid}", type="tertiary",
+                          width="content", on_click=remove_game, args=(appid,))
+
+    if len(shown) < len(game_ids):
+        st.html(f'<p class="op-picksub">{len(shown)} of {len(game_ids)} match the filters</p>')
+    filtered_out = [appid for appid in picked if appid not in shown]
     if filtered_out:
-        st.markdown(f'<div class="op-hidden">Not shown, outside the filters: '
-                    f'{escape(", ".join(names[i] for i in filtered_out))}</div>',
-                    unsafe_allow_html=True)
-    picked_count = len(ids)
-    ids = [i for i in ids if i in shown]
+        st.html(f'<p class="op-hidden">Not shown, outside the filters: '
+                f'{escape(", ".join(names[appid] for appid in filtered_out))}</p>')
 
     if len(info):
-        st.markdown('<div class="op-side op-side-filters">Filters</div>', unsafe_allow_html=True)
+        with st.expander("Game Filters", expanded=False):
+            range_filter("Release year", year_span, key="f_year", changed=changed["f_year"])
+            range_filter("Launch price", price_span, key="f_price", changed=changed["f_price"],
+                         step=5, format="$%d", help="Price on Steam at release; $0 = free to play.")
+            genre_counts = option_counts(sub, args, "genres", all_genres)
+            st.selectbox(mark("Genre", changed["f_genre"]), [ANY_GENRE] + all_genres, key="f_genre",
+                         format_func=lambda g: g if g == ANY_GENRE else f"{g} ({genre_counts[g]})")
+            type_counts = option_counts(sub, args, "modes", GAME_TYPES[1:])
+            st.selectbox(mark("Game type", changed["f_mode"]), GAME_TYPES, key="f_mode",
+                         format_func=lambda t: t if t == ANY_TYPE else f"{t} ({type_counts[t]})",
+                         help="The game's main way to play, checked by the team. "
+                              "Games that are both count in either.")
+            unreviewed = int((~sub["reviewed"]).sum())
+            if unreviewed:
+                st.caption(f"⚠️ Launch prices and game types are drafts: the team has "
+                           f"checked {len(sub) - unreviewed} of {len(sub)} games so far.")
+
         chips = {}
         if changed["f_genre"]:
             chips[state["f_genre"]] = "f_genre"
@@ -1748,21 +1851,7 @@ with st.sidebar:
                      format_func=lambda c: f"{c}  ✕", help="Click a filter to remove it.")
             st.button("Clear all filters", key="clear_filters", on_click=clear_filters,
                       width="stretch")
-        st.slider(mark("Launch price", changed["f_price"]), *price_span, step=5, key="f_price",
-                  format="$%d", help="Price on Steam at release; $0 = free to play.")
-        st.slider(mark("Release year", changed["f_year"]), *year_span, key="f_year")
-        genre_counts = option_counts(sub, args, "genres", all_genres)
-        st.selectbox(mark("Genre", changed["f_genre"]), [ANY_GENRE] + all_genres, key="f_genre",
-                     format_func=lambda g: g if g == ANY_GENRE else f"{g} ({genre_counts[g]})")
-        type_counts = option_counts(sub, args, "modes", GAME_TYPES[1:])
-        st.selectbox(mark("Game type", changed["f_mode"]), GAME_TYPES, key="f_mode",
-                     format_func=lambda t: t if t == ANY_TYPE else f"{t} ({type_counts[t]})",
-                     help="The game's main way to play, checked by the team. "
-                          "Games that are both count in either.")
-        unreviewed = int((~sub["reviewed"]).sum())
-        if unreviewed:
-            st.caption(f"⚠️ Launch prices and game types are drafts: the team has "
-                       f"checked {len(sub) - unreviewed} of {len(sub)} games so far.")
+
 
 # ---- Chart controls ----
 state.setdefault("days", MAX_DAYS)
@@ -1772,80 +1861,58 @@ calendar_available = len(ids) == 1
 # Send the saved choice to the browser when the single-game widget remounts.
 axis = state.get("axis", SINCE_RELEASE) if calendar_available else SINCE_RELEASE
 state["axis"] = axis
-with st.container(border=True, key="chart_controls"):
-    days_col, units_col, axis_col = st.columns(
-        [2.4, 2, 2.4], gap="medium", vertical_alignment="top"
-    )
-    with days_col:
-        days = st.slider("Days after release", min_value=MIN_DAYS, max_value=MAX_DAYS,
-                         step=1, key="days")
-    with units_col:
-        units = st.segmented_control(
-            "Values as", [PCT, PLAYERS], required=True, key="units", width="stretch",
-            help="% of peak puts games of different sizes on the same scale: "
-                 "100% is the game's busiest day.")
-    with axis_col:
-        if calendar_available:
-            axis = st.segmented_control(
-                "Time axis", [SINCE_RELEASE, CALENDAR], required=True, key="axis", width="stretch",
-                format_func=lambda a: "Since release" if a == SINCE_RELEASE else "Calendar")
-        else:
-            # Streamlit can only disable the entire group, so use native radios here.
-            st.html("""
-                <fieldset class="op-axis" aria-describedby="op-axis-note">
-                  <legend>Time axis</legend>
-                  <div class="op-axis-options">
-                    <label><input type="radio" name="time-axis" checked>Since release</label>
-                    <label><input type="radio" name="time-axis" disabled>Calendar</label>
-                  </div>
-                  <p class="op-axis-note" id="op-axis-note">Calendar date is available with one game selected.</p>
-                </fieldset>
-                """)
+layout = "One chart"
+with st.sidebar.container(key="display_settings", gap="small"):
+    st.html('<h2 class="op-side-heading">Display Settings</h2>')
+    units = st.segmented_control("Metric", [PCT, PLAYERS], required=True, key="units", width="stretch",
+                                 format_func=lambda unit: "% of Peak" if unit == PCT else unit,
+                                 help="100% is the game's busiest day.")
+    curve = st.segmented_control("Curve", [AVERAGE, DAILY_PEAK], required=True, key="curve", width="stretch",
+                                 format_func=lambda series: "7-Day Average" if series == AVERAGE else "Daily Peak")
+    days = st.slider("Days to show", min_value=MIN_DAYS, max_value=MAX_DAYS, step=1, key="days")
+    if calendar_available:
+        axis = st.segmented_control(
+            "Time axis", [SINCE_RELEASE, CALENDAR], required=True, key="axis", width="stretch",
+            format_func=lambda a: "Since Release" if a == SINCE_RELEASE else "Calendar Date")
+    else:
+        # Streamlit can only disable the entire group, so use native radios here.
+        st.html("""
+            <fieldset class="op-axis" aria-describedby="op-axis-note">
+              <legend>Time axis</legend>
+              <div class="op-axis-options">
+                <label><input type="radio" name="time-axis" checked>Since Release</label>
+                <label><input type="radio" name="time-axis" disabled>Calendar Date</label>
+              </div>
+              <p class="op-axis-note" id="op-axis-note">Calendar Date is available with one game selected.</p>
+            </fieldset>
+            """)
+    if len(ids) > 1:
+        state.setdefault("layout", "One chart")
+        layout = st.segmented_control(
+            "Layout", ["One chart", "Side by side"], required=True, key="layout", width="stretch",
+            format_func=lambda value: "Combined Chart" if value == "One chart" else "Separate Charts")
 
 if not ids:
-    with st.container(key="chart_toolbar"):
-        curve_control()
     st.info("Your games are outside these filters. Change a filter, or click “Clear all filters”."
-            if picked_count else
+            if picked else
             "Pick a game in the sidebar to start." if shown
             else "No games match these filters. Remove one, or click “Clear all filters”.")
     st.stop()
 
-ids = [i for i in game_ids if i in ids]  # keep a stable order
 comparison_labels = (
     # Two lines per name fit a full-height row; with many games, one shortened line.
     {i: wrap(names[i], width=GAME_LABEL_WIDTH, placeholder="…",
              max_lines=2 if len(ids) <= STRIP_FULL_ROWS else 1) for i in ids}
     if len(ids) > 1 else None
 )
-slots = assign_colors(ids, st.session_state.get("color_slots", {}), len(PALETTE))
-st.session_state["color_slots"] = slots
-colors = {appid: PALETTE[k] for appid, k in slots.items()}
-
 if len(ids) == 1:
     st.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
 
 with st.container(border=True, key="chart_box"):
-    controls = st.container(key="chart_toolbar")
-    layout = "One chart"
-    if len(ids) > 1:
-        toggle_col, curve_col, info_col = controls.columns(
-            3, vertical_alignment="center", gap="small"
-        )
-        with toggle_col:
-            state.setdefault("layout", "One chart")
-            layout = st.segmented_control("Layout", ["One chart", "Side by side"],
-                                          required=True, key="layout",
-                                          label_visibility="collapsed")
-    else:
-        curve_col, info_col = controls.columns(
-            2, vertical_alignment="center", gap="small"
-        )
-    with curve_col:
-        curve = curve_control()
-    with info_col.popover("Info", icon=":material/info:", type="tertiary",
-                          help="What do the stages mean?"):
-        st.markdown(DEFINITIONS)
+    with st.container(key="chart_toolbar", horizontal=True, horizontal_alignment="right"):
+        with st.popover("Info", icon=":material/info:", type="tertiary",
+                        help="What do the stages mean?"):
+            st.markdown(DEFINITIONS)
     # A–B comparison (One chart only): none until the user drags across the chart;
     # then a table of days A and B above it, and the chart zooms to them.
     endpoints = None

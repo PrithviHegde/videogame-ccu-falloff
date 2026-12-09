@@ -328,13 +328,13 @@ def test_option_counts_use_the_other_filters(app, info):
 
 # ------------------------------ app: colors ------------------------------
 
-def test_assign_colors_keeps_slots_when_games_change(app):
-    slots = app.assign_colors([10, 20, 30], {}, slots=8)
-    assert slots == {10: 0, 20: 1, 30: 2}
-    slots = app.assign_colors([10, 30], slots, slots=8)          # 20 removed: others keep theirs
-    assert slots == {10: 0, 30: 2}
-    slots = app.assign_colors([10, 30, 40], slots, slots=8)      # 40 takes the free slot 1
-    assert slots == {10: 0, 30: 2, 40: 1}
+def test_dashboard_game_colors_cover_current_catalog(app):
+    ids = pd.read_parquet(app.DATA_PATH, columns=["appid"])["appid"].unique()
+    assert set(ids) <= app.GAME_COLORS.keys()
+    assert len({app.game_color(appid) for appid in ids}) == len(ids)
+    assert app.game_color(1245620) == app.PALETTE[0]
+    assert app.game_color(10) in app.PALETTE
+    assert app.game_color(10) == app.game_color(np.int32(10))
 
 
 def test_tint(app):
