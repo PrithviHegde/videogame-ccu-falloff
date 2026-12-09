@@ -42,6 +42,46 @@ streamlit run app.py      # opens http://localhost:8501
 pytest                    # runs the tests (a few seconds)
 ```
 
+## Multiplayer Longevity dataset
+
+Story 6 reads `processed/multiplayer_monthly.parquet` on a clean checkout. The file is
+a fixed monthly [SteamCharts](https://steamcharts.com/about) snapshot through **November 2026**.
+Its 655 rows contain App ID, calendar month, monthly average CCU, monthly peak CCU, and
+the source label. These are Steam observations, including for New World after its console launch.
+
+| Game | App ID | Coverage | Rows |
+| --- | ---: | --- | ---: |
+| CS:GO / CS2 | 730 | Jul 2012–Nov 2026 | 173 |
+| Dota 2 | 570 | Jul 2012–Nov 2026 | 173 |
+| PUBG | 578080 | Mar 2017–Nov 2026 | 117 |
+| H1Z1 | 433850 | Feb 2016–Nov 2026 | 130 |
+| New World | 1063730 | Oct 2021–Nov 2026 | 62 |
+
+To reproduce the deploy copy, use the finalized local `data/multiplayer_monthly.csv`
+with SHA-256 `582e69bd6f6bd54908ceae3bfaa241faa7c2737c60810fd0cb89e1a32539763a`.
+Run from the repository root with the existing pandas and pyarrow dependencies:
+
+```python
+import hashlib
+from pathlib import Path
+
+import pandas as pd
+
+source = Path("data/multiplayer_monthly.csv")
+assert hashlib.sha256(source.read_bytes()).hexdigest() == (
+    "582e69bd6f6bd54908ceae3bfaa241faa7c2737c60810fd0cb89e1a32539763a"
+)
+snapshot = pd.read_csv(source)
+assert len(snapshot) == 655 and snapshot["year_month"].max() == "2026-11"
+output = Path("processed/multiplayer_monthly.parquet")
+snapshot.to_parquet(output, engine="pyarrow", index=False)
+pd.testing.assert_frame_equal(snapshot, pd.read_parquet(output), check_exact=True)
+```
+
+The conversion preserves row order, source labels, and missing values. The original
+CSV and raw downloads stay local. Confirm applicable data redistribution terms
+before publishing the snapshot.
+
 ## Editing the Data Story
 
 - **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). Order there is the order on the charts. A game that isn't in `processed/launch_daily.parquet` yet is listed as "waiting for player data" on the page, and appears by itself once you add it (see *Adding a game*).

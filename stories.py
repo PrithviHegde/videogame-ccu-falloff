@@ -5,17 +5,18 @@ used while a game's player data is missing, so the tab can say what it is
 waiting for; once a game is in processed/launch_daily.parquet (see "Adding a
 game" in the README), it appears automatically. Order here = order on the charts.
 
-Stories come in three kinds:
+Story kinds:
   RANKING  compares a handful of games: launch size, falloff, where they settle
   EVENTS   marks updates, DLC and mod releases (data/story_events.csv) on each
            game's curve and compares the 7 days before and after
+  MONTHLY  explores long-term multiplayer activity using monthly SteamCharts data
   SOON     a placeholder page, until the story has a definition
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-RANKING, EVENTS, SOON = "ranking", "events", "soon"
+RANKING, EVENTS, MONTHLY, SOON = "ranking", "events", "monthly", "soon"
 EVENT_TYPES = ["Update", "DLC", "Mods", "Season", "Event"]   # allowed in story_events.csv
 
 
@@ -110,5 +111,12 @@ STORIES = [
             2139460: "Once Human",
             2429640: "Throne and Liberty",
         },
+    ),
+    Story(
+        id="multiplayer_longevity",
+        label="Story 6 · Multiplayer Longevity",
+        title="What Makes Multiplayer Games Last?",
+        intro="Beyond the initial hype: five games, different paths to longevity.",
+        kind=MONTHLY,
     ),
 ]
