@@ -24,7 +24,12 @@ from stories import EVENTS, RANKING, SOON, STORIES, Story
 EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
 EVENT_WINDOW = 7          # days compared before and after an event
 EVENT_MIN_DAYS = 4        # days with data needed on each side
-CHART_HEIGHT = 440
+# Chart sizes for the article. Line charts over time read best at about 2:1
+# (width:height); story charts are ~1,300 px wide, so ~620 px tall.
+CHART_HEIGHT = 620
+PANEL_ROW_HEIGHT = 320    # per row of small multiples
+STRIP_ROW = 48            # per game in the stage bars
+TICK_SIZE, TITLE_SIZE, TEXT_SIZE, NAME_SIZE = 15, 17, 15, 16
 CHART_CONFIG = {"displayModeBar": False, "responsive": True}   # no toolbar, as on the dashboard
 
 
@@ -212,7 +217,9 @@ def launches(c: Ctx) -> Slide:
 def same_scale(c: Ctx) -> Slide:
     lib = c.lib
     several = len(c.ids) > 1
-    left = lib.strip_left_margin(c.ids, c.names) if several else None
+    # The names next to the bars are bigger in the article (NAME_SIZE vs the
+    # dashboard's 14 px), so their margin grows with them.
+    left = round(lib.strip_left_margin(c.ids, c.names) * NAME_SIZE / 14) if several else None
     fig = lib.trend_chart(c.data, c.ids, c.stages, c.colors, c.names, lib.PCT,
                           lib.SINCE_RELEASE, c.days, left, peaks=c.peaks,
                           focus=c.focus, clickable=c.clickable)
@@ -296,6 +303,7 @@ def one_by_one(c: Ctx) -> Slide:
     lib = c.lib
     fig = lib.small_multiples(c.data, c.ids, c.stages, c.colors, c.names, lib.PLAYERS,
                               lib.SINCE_RELEASE, c.days, peaks=c.peaks)
+    fig.update_layout(height=PANEL_ROW_HEIGHT * -(-len(c.ids) // 2))
     points = [f"**{c.name(i)}**: peak {c.peak_text(i)} → settled ≈ "
               f"{lib.compact(c.stages[i]['settled'])}" for i in c.ids]
     points += peak_highlights(c)
@@ -397,10 +405,24 @@ def event_slides(c: Ctx) -> list[Callable[[], Slide]]:
 
 # ------------------------------- page -------------------------------
 
+def article_style(fig: go.Figure) -> None:
+    """Bigger text for the article's charts (the dashboard keeps its own sizes),
+    and taller rows in the stage bars."""
+    fig.update_xaxes(tickfont_size=TICK_SIZE, title_font_size=TITLE_SIZE)
+    fig.update_yaxes(tickfont_size=TICK_SIZE, title_font_size=TITLE_SIZE)
+    fig.update_layout(legend_font_size=TEXT_SIZE)
+    fig.update_traces(textfont_size=TEXT_SIZE, selector=dict(type="bar"))
+    if fig.layout.meta == FOCUS_STRIP:
+        rows = len(fig.layout.yaxis.tickvals or ()) or len({t.y[0] for t in fig.data})
+        fig.update_layout(height=STRIP_ROW * rows + 70)
+        fig.update_yaxes(tickfont_size=NAME_SIZE)
+
+
 def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
     """One slide chart. Line charts with several games use the dashboard's chart
     component, so clicking a line or a legend name focuses that game and clicking
     empty space undoes it; their stage bars focus a game too."""
+    article_style(fig)
     if fig.layout.meta == FOCUS_CHART:
         fig.update_layout(dragmode="zoom")
         lib.render_comparison_chart(
