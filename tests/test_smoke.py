@@ -399,10 +399,11 @@ def test_comparison_summary_is_above_chart_and_shows_all_games():
 def test_dashboard_settings_survive_a_story_tab_visit(games):
     at = open_app()
     at.multiselect(key="games").set_value(games).run()
-    at.slider(key="f_price").set_value((0, 20))
-    at.slider(key="f_year").set_value((2015, 2020))
-    at.selectbox(key="f_genre").set_value("Sports")
-    at.selectbox(key="f_mode").set_value("Multiplayer")
+    # Filters the picked games match, so they stay on the chart.
+    at.slider(key="f_price").set_value((50, 70))
+    at.slider(key="f_year").set_value((2015, 2025))
+    at.selectbox(key="f_genre").set_value("RPG")
+    at.selectbox(key="f_mode").set_value("Single-player")
     at.slider(key="days").set_value(30)
     at.button_group(key="units").set_value("Players")
     if len(games) == 1:
@@ -428,10 +429,10 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
         # The browser remounts the picker with no previous widget state.
         assert picker.proto.set_value
         assert list(picker.proto.raw_values) == picker.values
-    assert at.slider(key="f_price").value == (0, 20)
-    assert at.slider(key="f_year").value == (2015, 2020)
-    assert at.selectbox(key="f_genre").value == "Sports"
-    assert at.selectbox(key="f_mode").value == "Multiplayer"
+    assert at.slider(key="f_price").value == (50, 70)
+    assert at.slider(key="f_year").value == (2015, 2025)
+    assert at.selectbox(key="f_genre").value == "RPG"
+    assert at.selectbox(key="f_mode").value == "Single-player"
     assert at.slider(key="days").value == 30
     assert at.button_group(key="units").value == "Players"
     if len(games) == 1:
@@ -468,14 +469,21 @@ def test_filters_start_open_and_list_every_game():
     assert not at.button                                         # no "Clear all" until a filter is on
 
 
-def test_filters_never_drop_picked_games():
+def test_filters_take_non_matching_picked_games_off_the_chart():
     at = open_app()                                              # Elden Ring picked
     at.selectbox(key="f_genre").set_value("Sports").run()        # Elden Ring isn't Sports
     assert_healthy(at)
     games = at.multiselect(key="games")
-    assert games.value == [1245620]                              # still on the chart
+    assert games.value == [1245620]                              # still picked...
     assert set(games.options) == {"Elden Ring", "Rocket League"} # picked + the one match
-    assert f"1 of {N_GAMES} match the filters" in " ".join(m.value for m in at.sidebar.markdown)
+    assert not chart_payloads(at)                                # ...but not on the chart
+    sidebar = " ".join(m.value for m in at.sidebar.markdown)
+    assert "outside the filters" in sidebar and "Elden Ring" in sidebar
+    assert f"1 of {N_GAMES} match the filters" in sidebar
+    assert any("outside these filters" in i.value for i in at.info)
+
+    at.button(key="clear_filters").click().run()
+    assert chart_payloads(at)                                    # back on the chart
 
 
 def test_genre_counts_follow_other_filters():

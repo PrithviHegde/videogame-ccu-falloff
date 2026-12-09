@@ -8,8 +8,10 @@ functions that can be tested alone.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from html import escape
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -44,12 +46,22 @@ class Ctx:
     days: int
     events: pd.DataFrame | None = None
     peaks: pd.DataFrame | None = None
+    focus: int | None = None      # the game clicked into focus (as on the dashboard)
+
+    @property
+    def clickable(self) -> bool:
+        return len(self.ids) > 1
 
     def name(self, appid: int) -> str:
         return self.names[appid]
 
     def peak_text(self, appid: int) -> str:
         return self.lib.compact(self.stages[appid]["peak"])
+
+
+# Marks on a figure (layout.meta) for show_slides: a line chart where clicking a
+# game focuses it, and the stage bars under it, which do the same.
+FOCUS_CHART, FOCUS_STRIP = "focus-chart", "focus-strip"
 
 
 # ----------------------------- text -----------------------------
@@ -175,8 +187,9 @@ def launches(c: Ctx) -> Slide:
     lib = c.lib
     ranked = sorted(c.ids, key=lambda i: -c.stages[i]["peak"])
     fig = lib.trend_chart(c.data, c.ids, c.stages, c.colors, c.names, lib.PLAYERS,
-                          lib.SINCE_RELEASE, c.days, peaks=c.peaks)
-    fig.update_layout(height=CHART_HEIGHT)
+                          lib.SINCE_RELEASE, c.days, peaks=c.peaks,
+                          focus=c.focus, clickable=c.clickable)
+    fig.update_layout(height=CHART_HEIGHT, meta=FOCUS_CHART if c.clickable else None)
     top = ranked[0]
     points = [f"**{c.name(top)}** had the biggest crowd: {c.stages[top]['peak']:,.0f} players "
               f"at once, on {day_text(c.stages[top]['peak_day'])}."]
@@ -201,11 +214,16 @@ def same_scale(c: Ctx) -> Slide:
     several = len(c.ids) > 1
     left = lib.strip_left_margin(c.ids, c.names) if several else None
     fig = lib.trend_chart(c.data, c.ids, c.stages, c.colors, c.names, lib.PCT,
-                          lib.SINCE_RELEASE, c.days, left, peaks=c.peaks)
-    fig.update_layout(height=CHART_HEIGHT - (60 if several else 0))
+                          lib.SINCE_RELEASE, c.days, left, peaks=c.peaks,
+                          focus=c.focus, clickable=c.clickable)
+    fig.update_layout(height=CHART_HEIGHT - (60 if several else 0),
+                      meta=FOCUS_CHART if c.clickable else None)
     figs = [fig]
     if several:
-        figs.append(lib.stage_strip(c.data, c.ids, c.stages, c.names, c.colors, c.days, left))
+        strip = lib.stage_strip(c.data, c.ids, c.stages, c.names, c.colors, c.days, left,
+                                focus=c.focus)
+        strip.update_layout(meta=FOCUS_STRIP, dragmode=False)   # bars are for clicking
+        figs.append(strip)
     falling = [i for i in c.ids if c.stages[i]["has_falloff"]]
     points = []
     if falling:
@@ -383,7 +401,24 @@ def step_page(key: str, step: int, count: int) -> None:
     st.session_state[key] = min(max(st.session_state.get(key, 0) + step, 0), count - 1)
 
 
-def show_slides(story: Story, builders: list[Callable[[], Slide]]) -> None:
+def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
+    """One slide chart. Line charts with several games use the dashboard's chart
+    component, so clicking a line or a legend name focuses that game and clicking
+    empty space undoes it; their stage bars focus a game too."""
+    if fig.layout.meta == FOCUS_CHART:
+        fig.update_layout(dragmode="zoom")
+        lib.render_comparison_chart(
+            fig, CHART_CONFIG | {"doubleClick": "reset"}, f"{fig.layout.height}px", False,
+            on_focus=partial(lib.focus_from_chart, key, focus_key), key=key)
+    elif fig.layout.meta == FOCUS_STRIP:
+        st.plotly_chart(fig, width="stretch", height=fig.layout.height, config=CHART_CONFIG,
+                        key=key, on_select=partial(lib.focus_from_strip, key, focus_key),
+                        selection_mode="points")
+    else:
+        st.plotly_chart(fig, width="stretch", config=CHART_CONFIG, key=key)
+
+
+def show_slides(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
     key = f"page_{story.id}"
     count = len(builders)
     page = min(st.session_state.get(key, 0), count - 1)
@@ -399,8 +434,7 @@ def show_slides(story: Story, builders: list[Callable[[], Slide]]) -> None:
         st.markdown(f'<div class="op-name">{escape(slide.title)}</div>', unsafe_allow_html=True)
         st.caption(f"Page {page + 1} of {count}   {dots}")
         for n, fig in enumerate(slide.figs):
-            st.plotly_chart(fig, width="stretch", config=CHART_CONFIG,
-                            key=f"story_{story.id}_{page}_{n}")
+            show_chart(lib, fig, f"story_{story.id}_{page}_{n}", f"focus_{story.id}")
     with st.container(border=True):
         st.markdown(slide.body)
 
@@ -408,6 +442,11 @@ def show_slides(story: Story, builders: list[Callable[[], Slide]]) -> None:
 def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     """The whole tab. `names` and `stages` are keyed by AppID for every game in `data`."""
     by_id = {s.id: s for s in STORIES}
+    # Story buttons in even rows (with 5 or 6 stories, 3 per row); a shorter last
+    # row stretches to the full width instead of leaving one button on its own.
+    per_row = math.ceil(len(STORIES) / math.ceil(len(STORIES) / 4))
+    st.html(f"<style>.st-key-story [data-testid='stButtonGroup'] > div > button"
+            f"{{flex:1 1 calc({100 / per_row:.3f}% - 2px)}}</style>")
     picked = st.segmented_control("Story", list(by_id), default=STORIES[0].id, required=True,
                                   key="story", format_func=lambda i: by_id[i].label,
                                   label_visibility="collapsed", width="stretch")
@@ -431,7 +470,11 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     colors = {a: lib.PALETTE[i % len(lib.PALETTE)] for i, a in enumerate(story.games)}
     raw_peaks = lib.load_peaks(lib.PEAKS_PATH.stat().st_mtime_ns if lib.PEAKS_PATH.is_file() else None)
     peaks = lib.prepare_peaks(raw_peaks, data[data["appid"].isin(ids)], lib.REVIEWED)
-    c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1, peaks=peaks)
+    focus_key = f"focus_{story.id}"
+    if st.session_state.get(focus_key) not in ids:
+        st.session_state[focus_key] = None
+    c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1, peaks=peaks,
+            focus=st.session_state[focus_key])
     if story.kind == RANKING:
         builders = ranking_slides(c)
     else:
@@ -448,4 +491,4 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     if not builders:
         st.info("No pages yet: add events for these games to data/story_events.csv.")
         return
-    show_slides(story, builders)
+    show_slides(story, builders, lib)
