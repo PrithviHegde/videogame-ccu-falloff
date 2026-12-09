@@ -328,13 +328,17 @@ def test_option_counts_use_the_other_filters(app, info):
 
 # ------------------------------ app: colors ------------------------------
 
-def test_dashboard_game_colors_cover_current_catalog(app):
-    ids = pd.read_parquet(app.DATA_PATH, columns=["appid"])["appid"].unique()
-    assert set(ids) <= app.GAME_COLORS.keys()
-    assert len({app.game_color(appid) for appid in ids}) == len(ids)
-    assert app.game_color(1245620) == app.PALETTE[0]
-    assert app.game_color(10) in app.PALETTE
-    assert app.game_color(10) == app.game_color(np.int32(10))
+def test_dashboard_game_colors_reuse_available_palette_slots(app):
+    ids = list(range(10, 18))
+    palette = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
+    original = app.assign_game_colors(ids, {})
+    assert original == dict(zip(ids, palette))
+
+    remaining = ids[2:]
+    assert app.assign_game_colors(remaining, original) == {appid: original[appid] for appid in remaining}
+    assert app.assign_game_colors([*remaining, 18, 19], original) == {
+        **{appid: original[appid] for appid in remaining}, 18: palette[0], 19: palette[1],
+    }
 
 
 def test_tint(app):

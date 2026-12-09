@@ -18,7 +18,6 @@ from __future__ import annotations
 import colorsys
 from datetime import date
 from functools import partial
-from hashlib import blake2s
 from html import escape
 from pathlib import Path
 import math
@@ -80,44 +79,9 @@ HEADING = "#ffffff"
 PANEL = "#16202d"        # Steam's content panels
 FONT = "Figtree, Arial, sans-serif"
 DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
-# One color per game, in this fixed order. Validated for color-blind separation
-# and contrast on the navy background (dataviz palette checks); slot 1 is Steam blue.
+# Categorical colors shared by the dashboard and Storyboard.
 PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
 MAX_GAMES = len(PALETTE)
-# Fixed dashboard colors by Steam AppID. Keep the original colors for the first
-# eight games and use nearby hues with different brightness for the wider catalog.
-GAME_COLORS = {
-    1245620: PALETTE[0],  # Elden Ring
-    1091500: PALETTE[1],  # Cyberpunk 2077
-    2358720: PALETTE[2],  # Black Myth: Wukong
-    377160: PALETTE[3],   # Fallout 4
-    72850: PALETTE[4],    # Skyrim
-    1086940: PALETTE[5],  # Baldur's Gate 3
-    1716740: PALETTE[6],  # Starfield
-    2623190: PALETTE[7],  # Oblivion Remastered
-    2767030: "#f28f82",   # Marvel Rivals
-    582160: "#72bce7",    # Assassin's Creed Origins
-    22380: "#c1a9fa",     # Fallout: New Vegas
-    252950: "#82d065",    # Rocket League
-    367520: "#f196ce",    # Hollow Knight
-    1151340: "#58bed1",   # Fallout 76
-    1172470: "#40d8bd",   # Apex Legends
-    1222140: "#f3ab64",   # Detroit: Become Human
-    427520: "#cfcd54",    # Factorio
-    990080: "#c5a3ec",    # Hogwarts Legacy
-    578080: "#dc9e48",    # PUBG: Battlegrounds
-    730: "#f1df8b",       # Counter-Strike 2
-    2807960: "#8a9df4",   # Battlefield 6
-    3241660: "#f3c77c",   # R.E.P.O.
-    1966720: "#ea6faf",   # Lethal Company
-    4704690: "#68c895",   # MECCHA CHAMELEON
-    739630: "#8caee8",    # Phasmophobia
-    3527290: "#e78b53",   # PEAK
-    1599340: "#e4c052",   # Lost Ark
-    2074920: "#b17ce8",   # The First Descendant
-    2139460: "#b4d872",   # Once Human
-    2429640: "#72abf0",   # Throne and Liberty
-}
 # Stage colors follow Steam's review colors: blue = positive (growth),
 # orange-red = negative (falloff), gold = mixed (settled).
 GROWTH_INK = "#66c0f4"
@@ -147,7 +111,8 @@ st.markdown(
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
     .block-container:has(.op-hero){
       --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
-      --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24)
+      --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24);
+      --op-hero-gap:14px
     }
     .block-container:has(.op-hero) > [data-testid="stVerticalBlock"]{gap:.65rem}
     h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
@@ -171,6 +136,7 @@ st.markdown(
     .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;
       font-size:clamp(1.875rem,1.125rem + 2.65vw,3rem);font-weight:700;
       color:#ffffff;line-height:1.08;letter-spacing:.005em;margin:-.5rem 0 0;text-wrap:balance}
+    .block-container:has(.op-hero) .op-hero{padding-bottom:var(--op-hero-gap)}
     [data-testid="stMarkdownContainer"]:has(> .op-hero){margin-bottom:0!important}
     .op-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:2.1rem;color:#ffffff;
       font-weight:700;letter-spacing:.005em;line-height:1.15}
@@ -191,17 +157,17 @@ st.markdown(
       border-radius:var(--op-panel-radius);padding:var(--op-panel-padding);box-shadow:var(--op-panel-shadow)
     }
     .op-axis{min-width:0;margin:0;padding:0;border:0}
-    .op-axis legend{padding:0;margin-bottom:.25rem;font-size:1rem}
+    .op-axis legend{padding:0}
     .op-axis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     .op-axis-options label{
-      position:relative;display:grid;place-items:center;min-height:32px;padding:.25rem .35rem;
-      border:1px solid #2a3f55;background:#1b2838;text-align:center;font-size:.9rem
+      position:relative;display:grid;place-items:center;
+      border:1px solid #2a3f55;background:#1b2838
     }
     .op-axis-options label:first-child{border-radius:4px 0 0 4px}
     .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
     .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
     .op-axis-options label:has(input:checked){
-      color:#1a9fff;border-color:#1a9fff;background:rgba(26,159,255,.1)
+      border-color:#1a9fff;background:rgba(26,159,255,.1)
     }
     .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
     .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
@@ -827,12 +793,12 @@ def desaturate_flag_colors(hex_color: str, sat_scale: float = 0.60,
     return fill_hex, stroke_hex
 
 
-def game_color(appid: int) -> str:
-    """Stable dashboard color, with a deterministic fallback for new AppIDs."""
-    if appid in GAME_COLORS:
-        return GAME_COLORS[appid]
-    digest = blake2s(str(appid).encode("ascii"), digest_size=4).digest()
-    return PALETTE[int.from_bytes(digest, "big") % len(PALETTE)]
+def assign_game_colors(picked: list[int], previous: dict[int, str]) -> dict[int, str]:
+    """Preserve colors for still-selected games and assign free slots in palette order."""
+    reserved = {appid: previous[appid] for appid in picked if appid in previous}
+    used = set(reserved.values())
+    available = iter(color for color in PALETTE if color not in used)
+    return {appid: reserved[appid] if appid in reserved else next(available) for appid in picked}
 
 
 # Focus, with several games on one chart: clicking a game's line (or its stage
@@ -1640,17 +1606,21 @@ st.html("""
     .st-key-selected_games :is(.st-key-selected_games_header,[class*="st-key-selected_game_row_"]){
       display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.3rem;min-height:29px
     }
+    .st-key-selected_games [class*="st-key-selected_game_row_"]{min-height:31px}
     .st-key-selected_games [data-testid="stElementContainer"]{min-width:0}
-    .st-key-selected_games .op-selected-games-count{color:#a7b3bf;font-size:.75rem;letter-spacing:.06em;white-space:nowrap}
+    .st-key-selected_games .op-selected-games-count{
+      color:#a7b3bf;font-size:.75rem;font-weight:500;letter-spacing:.05em;white-space:nowrap
+    }
     .st-key-selected_games .op-selected-game-title{
       margin:0;border-inline-start:3px solid var(--op-game-color);padding-inline-start:.5rem;
-      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem;font-weight:400;line-height:1.2rem
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.98rem;font-weight:500;
+      line-height:1.3rem;color:#f4f7fa
     }
     .st-key-selected_games [class*="st-key-selected_game_row_"]:hover{background:rgba(126,156,185,.08)}
     .st-key-selected_games button{
       height:28px;min-height:28px;min-width:0;padding:0 .3rem;color:#a7b3bf
     }
-    .st-key-selected_games_header button p{font-size:.8rem}
+    .st-key-selected_games_header button p{font-size:.8rem;font-weight:500;color:inherit}
     .st-key-selected_games [class*="st-key-selected_game_row_"] button{width:28px;position:relative}
     /* Keep the game's name in the remove button's accessible label. */
     .st-key-selected_games [class*="st-key-selected_game_row_"] button [data-testid="stMarkdownContainer"]{
@@ -1669,7 +1639,7 @@ st.html("""
       width:auto;justify-self:end;align-self:start;pointer-events:none
     }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stWidgetLabel"]{
-      min-height:1.5rem;margin-bottom:0;padding-inline-end:var(--op-range-pill-space,4.6rem);
+      min-height:1.5rem;margin-bottom:.75rem;padding-inline-end:var(--op-range-pill-space,4.6rem);
       overflow-wrap:anywhere
     }
     .st-key-game_controls .st-key-f_price_range{--op-range-pill-space:4rem}
@@ -1678,8 +1648,16 @@ st.html("""
       background:#223449;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
     }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderTickBar"]{display:none}
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderThumbValue"]{
+      top:auto;bottom:calc(100% + .3rem)
+    }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range)
       :not([data-dragging],[data-focus-visible]) > [data-testid="stSliderThumbValue"]{visibility:hidden}
+    :is(.st-key-game_controls,.st-key-display_settings) [data-testid="stWidgetLabel"] p,
+    .st-key-display_settings .op-axis legend{
+      font-size:.92rem!important;font-weight:600;line-height:1.3;color:#d2dce6!important
+    }
+    .st-key-display_settings :is([data-testid="stWidgetLabel"],.op-axis legend){margin-bottom:.3rem}
     .st-key-display_settings [data-testid="stButtonGroup"] button{
       min-width:0;min-height:34px;padding-inline:.35rem;font-size:.85rem
     }
@@ -1690,6 +1668,19 @@ st.html("""
       background:#203247;border-block-color:#3a5066;border-inline-end-color:#3a5066
     }
     .st-key-display_settings [data-testid="stButtonGroup"] button p{font-size:inherit}
+    .st-key-display_settings :is(.st-key-units,.st-key-curve,.st-key-axis) button[data-variant="segmented_control"],
+    .st-key-display_settings .op-axis-options label{
+      min-height:34px;padding:.25rem .45rem;text-align:center;
+      font-size:.9rem;font-weight:500;line-height:1.25;color:#b6c4d1
+    }
+    .st-key-display_settings :is(.st-key-units,.st-key-curve,.st-key-axis)
+      button[data-variant="segmented_control"][data-selected]:not([data-disabled]),
+    .st-key-display_settings .op-axis-options label:has(input:checked){
+      color:#f4f7fa;font-weight:600
+    }
+    .st-key-display_settings :is(.st-key-units,.st-key-curve,.st-key-axis) button[data-variant="segmented_control"] p{
+      font:inherit;color:inherit
+    }
     </style>
     """)
 
@@ -1772,8 +1763,11 @@ def clear_games() -> None:
 
 
 # Retain selections from sessions that previously stored them in the multiselect.
-picked = [appid for appid in state.get("games", game_ids[:1]) if appid in names]
+picked = list(dict.fromkeys(appid for appid in state.get("games", game_ids[:1]) if appid in names))
+picked = picked[:MAX_GAMES]
 state["games"] = picked
+colors = assign_game_colors(picked, state.get("dashboard_game_colors", {}))
+state["dashboard_game_colors"] = colors
 
 # Filters narrow additions and plotted games. The list retains every selection.
 shown = game_ids
@@ -1789,7 +1783,6 @@ if len(info):
         shown = [appid for appid in game_ids if appid in allowed]
 
 ids = [appid for appid in game_ids if appid in picked and appid in shown]
-colors = {appid: game_color(appid) for appid in picked}
 with st.sidebar.container(key="game_controls", gap="small"):
     st.html('<h2 class="op-side-heading">Game Explorer</h2>')
     options = sorted((appid for appid in shown if appid not in picked),
@@ -1910,8 +1903,7 @@ if len(ids) == 1:
 
 with st.container(border=True, key="chart_box"):
     with st.container(key="chart_toolbar", horizontal=True, horizontal_alignment="right"):
-        with st.popover("Info", icon=":material/info:", type="tertiary",
-                        help="What do the stages mean?"):
+        with st.popover("Info", type="tertiary", help="What do the stages mean?"):
             st.markdown(DEFINITIONS)
     # A–B comparison (One chart only): none until the user drags across the chart;
     # then a table of days A and B above it, and the chart zooms to them.
@@ -1925,7 +1917,7 @@ with st.container(border=True, key="chart_box"):
             result = compare_activity(selected, ids, axis, endpoints, units, curve)
             show_comparison(result, names, colors, endpoints, units, curve, release_date)
         else:
-            st.html('<p class="op-ab-hint">Drag across the chart to compare two days.</p>')
+            st.html('<p class="op-ab-hint">Drag across the chart to compare two points in time.</p>')
 
     # Keep the original chart minimums and account for the single-game toolbar.
     strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
@@ -1937,7 +1929,7 @@ with st.container(border=True, key="chart_box"):
         above += 24                                  # the "drag to compare" hint
     least = ((CHART_MIN_HEIGHT if len(ids) <= STRIP_FULL_ROWS else CHART_MIN_HEIGHT_MANY)
              if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2))
-    height = f"max({least}px, calc(100vh - {above}px))"
+    height = f"max({least}px, calc(100vh - {above}px - var(--op-hero-gap)))"
     st.html("<style>"
             # Doubled class names override Streamlit's fixed 450px chart slot.
             f".st-key-chart_box .st-key-trend.st-key-trend{{flex:0 0 {height}!important;"

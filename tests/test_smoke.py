@@ -88,12 +88,17 @@ def test_default_view_one_game_180_days():
 
 def test_comparing_all_games_both_layouts():
     at = open_app()
-    at.session_state["games"] = ALL_GAMES
+    games = [*ALL_GAMES, MARVEL, APEX, 2623190]
+    at.session_state["games"] = games
     at.run()
+    combined_colors = line_colors(chart_specs(at)[0])
+    assert len(set(combined_colors.values())) == len(games)
     for layout in ("One chart", "Side by side"):
         at.button_group(key="layout").set_value(layout).run()
         assert_healthy(at)
-        assert_dashboard_grid(chart_specs(at)[0]["layout"])
+        figure = chart_specs(at)[0]
+        assert_dashboard_grid(figure["layout"])
+        assert line_colors(figure) == combined_colors
         for chart in chart_payloads(at):
             config = chart["config"]
             assert config["displayModeBar"] is False
@@ -538,8 +543,19 @@ def test_compact_game_list_add_remove_and_clear():
     assert at.session_state["games"] == [game for game in games if game != MARVEL]
     picker = at.selectbox(key="game_search")
     assert not picker.disabled and "Marvel Rivals" in picker.options
-    assert line_colors(chart_specs(at)[0]) == {name: color for name, color in observed_colors.items()
-                                              if name != "Marvel Rivals"}
+    remaining_colors = {name: color for name, color in observed_colors.items() if name != "Marvel Rivals"}
+    assert line_colors(chart_specs(at)[0]) == remaining_colors
+
+    at.session_state["view"] = "Data Story"
+    at.run()
+    at.session_state["view"] = "Interactive"
+    at.run()
+    assert line_colors(chart_specs(at)[0]) == remaining_colors
+
+    at.selectbox(key="game_search").set_value(252950).run()
+    assert line_colors(chart_specs(at)[0]) == {
+        **remaining_colors, "Rocket League": observed_colors["Marvel Rivals"],
+    }
 
     at.button(key="clear_games").click().run()
     assert_healthy(at)
@@ -549,6 +565,8 @@ def test_compact_game_list_add_remove_and_clear():
     assert any("SELECTED · 0/8" in node.proto.body for node in at.sidebar.get("html"))
     assert any("Pick a game in the sidebar" in item.value for item in at.info)
     assert not chart_payloads(at)
+    at.selectbox(key="game_search").set_value(MARVEL).run()
+    assert line_colors(chart_specs(at)[0]) == {"Marvel Rivals": "#1a9fff"}
 
 
 def test_filters_take_non_matching_picked_games_off_the_chart():
@@ -559,7 +577,7 @@ def test_filters_take_non_matching_picked_games_off_the_chart():
     assert at.selectbox(key="game_search").options == ["Rocket League"]
     assert not chart_payloads(at)
     sidebar = " ".join(node.proto.body for node in at.sidebar.get("html"))
-    assert 'class="op-selected-game-title" title="Elden Ring"' in sidebar
+    assert 'class="op-selected-game-title" title="Elden Ring" style="--op-game-color:#1a9fff"' in sidebar
     assert "outside the filters: Elden Ring" in sidebar
     assert f"1 of {N_GAMES} match the filters" in sidebar
     assert any("outside these filters" in item.value for item in at.info)
@@ -568,7 +586,7 @@ def test_filters_take_non_matching_picked_games_off_the_chart():
     assert_healthy(at)
     assert at.session_state["games"] == [ELDEN, 252950]
     visible = line_colors(chart_specs(at)[0])
-    assert set(visible) == {"Rocket League"}
+    assert visible == {"Rocket League": "#e76624"}
 
     at.button(key="clear_filters").click().run()
     assert line_colors(chart_specs(at)[0]) == {"Elden Ring": "#1a9fff", **visible}
