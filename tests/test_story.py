@@ -138,30 +138,22 @@ def test_story_tab_shows_a_story_and_hides_the_dashboard():
     assert at.button_group(key="story").value == STORIES[0].id
     assert len(at.multiselect) == 0                          # no dashboard picker on this tab
     assert "What you're looking at:" in " ".join(m.value for m in at.markdown)
-    assert at.session_state["page_singleplayer"] == 0
 
 
-def test_every_story_and_page_renders():
+def test_every_story_renders():
     at = story_tab()
     for story in STORIES:
         at.button_group(key="story").set_value(story.id).run()
         assert_healthy(at)
-        for _ in range(10):                      # more pages than any story has
-            nxt = [b for b in at.button if b.key == f"next_{story.id}"]
-            if not nxt or nxt[0].disabled:
-                break
-            nxt[0].click().run()
-            assert_healthy(at)
 
 
-def test_pager_buttons_stay_within_the_pages():
-    at = story_tab()
-    prev = next(b for b in at.button if b.key == "prev_singleplayer")
-    assert prev.disabled                                    # first page
-    next(b for b in at.button if b.key == "next_singleplayer").click().run()
-    assert at.session_state["page_singleplayer"] == 1
-    next(b for b in at.button if b.key == "prev_singleplayer").click().run()
-    assert at.session_state["page_singleplayer"] == 0
+def test_story_is_one_article_with_every_section():
+    at = story_tab()                                          # Story 1
+    sections = [m.value for m in at.markdown if 'class="op-section"' in m.value]
+    assert len(sections) >= 3                                 # all sections on one page
+    writeups = [m.value for m in at.markdown if "What you're looking at:" in m.value]
+    assert len(writeups) == len(sections)                     # each with its writeup
+    assert not [b for b in at.button if b.key.startswith(("next_", "prev_"))]   # no pager
 
 
 def test_stories_say_which_games_are_still_missing():
@@ -183,7 +175,7 @@ def test_placeholder_story_has_no_pages():
     at.button_group(key="story").set_value(placeholders[0].id).run()
     assert_healthy(at)
     assert at.info
-    assert not [b for b in at.button if b.key.startswith("next_")]
+    assert not [m for m in at.markdown if 'class="op-section"' in m.value]
 
 
 def test_story_shows_peak_flag_highlights():

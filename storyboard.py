@@ -24,7 +24,14 @@ from stories import EVENTS, RANKING, SOON, STORIES, Story
 EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
 EVENT_WINDOW = 7          # days compared before and after an event
 EVENT_MIN_DAYS = 4        # days with data needed on each side
-CHART_HEIGHT = 440
+# Chart sizes for the article. A chart plus its heading should fit in one
+# laptop screen (~55-60% of it), so ~520 px tall (~2.5:1 at the article's
+# ~1,300 px width). Chart text is a step below the 16 px body text (85-90%),
+# so it supports the writeup instead of competing with it.
+CHART_HEIGHT = 520
+PANEL_ROW_HEIGHT = 280    # per row of small multiples
+STRIP_ROW = 40            # per game in the stage bars
+TICK_SIZE, TITLE_SIZE, TEXT_SIZE, NAME_SIZE = 14, 15, 14, 15
 CHART_CONFIG = {"displayModeBar": False, "responsive": True}   # no toolbar, as on the dashboard
 
 
@@ -59,7 +66,7 @@ class Ctx:
         return self.lib.compact(self.stages[appid]["peak"])
 
 
-# Marks on a figure (layout.meta) for show_slides: a line chart where clicking a
+# Marks on a figure (layout.meta) for show_chart: a line chart where clicking a
 # game focuses it, and the stage bars under it, which do the same.
 FOCUS_CHART, FOCUS_STRIP = "focus-chart", "focus-strip"
 
@@ -212,7 +219,9 @@ def launches(c: Ctx) -> Slide:
 def same_scale(c: Ctx) -> Slide:
     lib = c.lib
     several = len(c.ids) > 1
-    left = lib.strip_left_margin(c.ids, c.names) if several else None
+    # The names next to the bars are bigger in the article (NAME_SIZE vs the
+    # dashboard's 14 px), so their margin grows with them.
+    left = round(lib.strip_left_margin(c.ids, c.names) * NAME_SIZE / 14) if several else None
     fig = lib.trend_chart(c.data, c.ids, c.stages, c.colors, c.names, lib.PCT,
                           lib.SINCE_RELEASE, c.days, left, peaks=c.peaks,
                           focus=c.focus, clickable=c.clickable)
@@ -296,6 +305,7 @@ def one_by_one(c: Ctx) -> Slide:
     lib = c.lib
     fig = lib.small_multiples(c.data, c.ids, c.stages, c.colors, c.names, lib.PLAYERS,
                               lib.SINCE_RELEASE, c.days, peaks=c.peaks)
+    fig.update_layout(height=PANEL_ROW_HEIGHT * -(-len(c.ids) // 2))
     points = [f"**{c.name(i)}**: peak {c.peak_text(i)} → settled ≈ "
               f"{lib.compact(c.stages[i]['settled'])}" for i in c.ids]
     points += peak_highlights(c)
@@ -397,14 +407,24 @@ def event_slides(c: Ctx) -> list[Callable[[], Slide]]:
 
 # ------------------------------- page -------------------------------
 
-def step_page(key: str, step: int, count: int) -> None:
-    st.session_state[key] = min(max(st.session_state.get(key, 0) + step, 0), count - 1)
+def article_style(fig: go.Figure) -> None:
+    """Bigger text for the article's charts (the dashboard keeps its own sizes),
+    and taller rows in the stage bars."""
+    fig.update_xaxes(tickfont_size=TICK_SIZE, title_font_size=TITLE_SIZE)
+    fig.update_yaxes(tickfont_size=TICK_SIZE, title_font_size=TITLE_SIZE)
+    fig.update_layout(legend_font_size=TEXT_SIZE)
+    fig.update_traces(textfont_size=TEXT_SIZE, selector=dict(type="bar"))
+    if fig.layout.meta == FOCUS_STRIP:
+        rows = len(fig.layout.yaxis.tickvals or ()) or len({t.y[0] for t in fig.data})
+        fig.update_layout(height=STRIP_ROW * rows + 70)
+        fig.update_yaxes(tickfont_size=NAME_SIZE)
 
 
 def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
     """One slide chart. Line charts with several games use the dashboard's chart
     component, so clicking a line or a legend name focuses that game and clicking
     empty space undoes it; their stage bars focus a game too."""
+    article_style(fig)
     if fig.layout.meta == FOCUS_CHART:
         fig.update_layout(dragmode="zoom")
         lib.render_comparison_chart(
@@ -418,25 +438,18 @@ def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
         st.plotly_chart(fig, width="stretch", config=CHART_CONFIG, key=key)
 
 
-def show_slides(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
-    key = f"page_{story.id}"
-    count = len(builders)
-    page = min(st.session_state.get(key, 0), count - 1)
-    st.session_state[key] = page
-    slide = builders[page]()
-    prev_col, mid_col, next_col = st.columns([1, 14, 1], vertical_alignment="center", gap="small")
-    prev_col.button("‹", key=f"prev_{story.id}", on_click=step_page, args=(key, -1, count),
-                    disabled=page == 0, width="stretch", help="Previous page")
-    next_col.button("›", key=f"next_{story.id}", on_click=step_page, args=(key, 1, count),
-                    disabled=page == count - 1, width="stretch", help="Next page")
-    with mid_col:
-        dots = " ".join("●" if i == page else "○" for i in range(count))
-        st.markdown(f'<div class="op-name">{escape(slide.title)}</div>', unsafe_allow_html=True)
-        st.caption(f"Page {page + 1} of {count}   {dots}")
-        for n, fig in enumerate(slide.figs):
-            show_chart(lib, fig, f"story_{story.id}_{page}_{n}", f"focus_{story.id}")
-    with st.container(border=True):
-        st.markdown(slide.body)
+def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
+    """The whole story as one scrolling article: each section (a former page) is
+    its heading, its chart(s), then its writeup, one after another."""
+    for n, build in enumerate(builders):
+        slide = build()
+        with st.container(key=f"section_{story.id}_{n}"):
+            st.markdown(f'<div class="op-section">{escape(slide.title)}</div>',
+                        unsafe_allow_html=True)
+            for k, fig in enumerate(slide.figs):
+                show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")
+            with st.container(border=True):
+                st.markdown(slide.body)
 
 
 def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
@@ -491,4 +504,4 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     if not builders:
         st.info("No pages yet: add events for these games to data/story_events.csv.")
         return
-    show_slides(story, builders, lib)
+    show_article(story, builders, lib)
