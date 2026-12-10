@@ -136,11 +136,17 @@ st.markdown(
       border-radius:4px!important;box-shadow:0 1px 0 rgba(0,0,0,.25)
     }
     [data-testid="stCaptionContainer"] p{color:#8f98a0;font-size:.92rem}
-    /* Streamlit's top toolbar (Deploy, menu) is a transparent strip across the top
-       60px; it swallowed clicks on the tab labels. Let clicks through its empty part. */
-    [data-testid="stToolbar"]{pointer-events:none}
+    /* Streamlit's header strip (with its toolbar: Deploy, the ⋮ menu) is invisible
+       but sits on top of the page: anything scrolled under it, such as the story
+       cards, stopped taking clicks. Let clicks through, except on its own buttons. */
+    [data-testid="stHeader"],[data-testid="stToolbar"]{pointer-events:none}
+    [data-testid="stHeader"] button,[data-testid="stHeader"] a,
+    [data-testid="stHeader"] [role="button"],
     [data-testid="stToolbar"] button,[data-testid="stToolbar"] a,
     [data-testid="stToolbar"] [role="button"]{pointer-events:auto}
+    /* The sidebar's « (collapse) button: centered over the filter button below it,
+       instead of ~12 px to its left. */
+    [data-testid="stSidebarCollapseButton"]{transform:translateX(12px)}
     .op-mast{display:flex;align-items:center;gap:12px;padding:0 0 10px;margin-bottom:0;
       border-bottom:1px solid #2a3f55}
     .op-logo{width:38px;height:38px;flex:none}
