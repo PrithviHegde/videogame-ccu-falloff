@@ -47,19 +47,11 @@ STORIES = [
         },
     ),
     Story(
-        id="multiplayer",
-        label="Story 2 · Multiplayer Top 5",
-        title="Multiplayer Top 5",
-        intro="Five live-supported multiplayer games. Players of these games keep coming "
-              "back for new seasons and updates, so how do their first six months compare?",
-        kind=RANKING,
-        games={
-            578080: "PUBG: Battlegrounds",
-            730: "Counter-Strike 2",
-            2807960: "Battlefield 6",
-            2767030: "Marvel Rivals",
-            1172470: "Apex Legends",
-        },
+        id="multiplayer_longevity",
+        label="Story 2 · What Makes Multiplayer Games Last?",
+        title="What Makes Multiplayer Games Last?",
+        intro="Beyond the initial hype: five games, different paths to longevity.",
+        kind=MONTHLY,
     ),
     Story(
         id="updates",
@@ -111,12 +103,5 @@ STORIES = [
             2139460: "Once Human",
             2429640: "Throne and Liberty",
         },
-    ),
-    Story(
-        id="multiplayer_longevity",
-        label="Story 6 · Multiplayer Longevity",
-        title="What Makes Multiplayer Games Last?",
-        intro="Beyond the initial hype: five games, different paths to longevity.",
-        kind=MONTHLY,
     ),
 ]

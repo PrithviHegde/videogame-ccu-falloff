@@ -8,7 +8,6 @@ functions that can be tested alone.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from html import escape
 from functools import partial
@@ -23,6 +22,13 @@ import multiplayer_story
 from stories import EVENTS, MONTHLY, RANKING, SOON, STORIES, Story
 
 EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
+STORY_NAV_LABELS = {
+    "singleplayer": "Singleplayer Top 5",
+    "multiplayer_longevity": "Multiplayer Longevity",
+    "updates": "Peaks + Falloffs",
+    "friendslop": "Friendslop",
+    "free": "Free Games Falloff",
+}
 EVENT_WINDOW = 7          # days compared before and after an event
 EVENT_MIN_DAYS = 4        # days with data needed on each side
 # Chart sizes for the article. A chart plus its heading should fit in one
@@ -460,14 +466,16 @@ def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = N
 def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
     """The whole tab. `names` and `stages` are keyed by AppID for every game in `data`."""
     by_id = {s.id: s for s in STORIES}
-    # Story buttons in even rows (with 5 or 6 stories, 3 per row); a shorter last
-    # row stretches to the full width instead of leaving one button on its own.
-    per_row = math.ceil(len(STORIES) / math.ceil(len(STORIES) / 4))
-    st.html(f"<style>.st-key-story [data-testid='stButtonGroup'] > div > button"
-            f"{{flex:1 1 calc({100 / per_row:.3f}% - 2px)}}</style>")
-    picked = st.segmented_control("Story", list(by_id), default=STORIES[0].id, required=True,
-                                  key="story", format_func=lambda i: by_id[i].label,
-                                  label_visibility="collapsed", width="stretch")
+    # Sessions that still point to the retired story should open its replacement.
+    if st.session_state.get("story") == "multiplayer":
+        st.session_state["story"] = "multiplayer_longevity"
+    st.html(Path(__file__).with_name("story_navigation.css"))
+    with st.container(key="story_nav", gap=None):
+        picked = st.segmented_control(
+            "Story", list(by_id), default=STORIES[0].id, required=True, key="story",
+            format_func=lambda story_id: STORY_NAV_LABELS.get(story_id, by_id[story_id].label),
+            label_visibility="collapsed", width="stretch", persist_state="session",
+        )
     story = by_id[picked]
     st.markdown(f'<div class="op-name">{escape(story.title)}</div>', unsafe_allow_html=True)
     st.markdown(story.intro)

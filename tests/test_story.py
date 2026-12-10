@@ -141,6 +141,7 @@ def test_dashboard_is_still_the_first_tab():
 def test_story_tab_shows_a_story_and_hides_the_dashboard():
     at = story_tab()
     assert_healthy(at)
+    assert [group.key for group in at.button_group] == ["story"]
     assert at.button_group(key="story").value == STORIES[0].id
     assert not at.sidebar.children
     assert "What you're looking at:" in " ".join(m.value for m in at.markdown)
@@ -148,9 +149,49 @@ def test_story_tab_shows_a_story_and_hides_the_dashboard():
 
 def test_every_story_renders():
     at = story_tab()
+    assert [story.id for story in STORIES] == [
+        "singleplayer", "multiplayer_longevity", "updates", "friendslop", "free",
+    ]
+    assert at.button_group(key="story").options == [
+        "Singleplayer Top 5",
+        "Multiplayer Longevity",
+        "Peaks + Falloffs",
+        "Friendslop",
+        "Free Games Falloff",
+    ]
     for story in STORIES:
         at.button_group(key="story").set_value(story.id).run()
         assert_healthy(at)
+        assert at.button_group(key="story").value == story.id
+
+
+def test_story_navigation_keeps_selection_on_rerun_and_tab_switch():
+    at = story_tab()
+    at.button_group(key="story").set_value("multiplayer_longevity").run()
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == "multiplayer_longevity"
+    assert any('class="op-name">What Makes Multiplayer Games Last?' in node.value for node in at.markdown)
+    at.query_params["view"] = "Interactive"
+    at.session_state["view"] = "Interactive"
+    at.run()
+    assert_healthy(at)
+    assert "story" not in {group.key for group in at.button_group}
+    at.query_params["view"] = "Data Story"
+    at.session_state["view"] = "Data Story"
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == "multiplayer_longevity"
+
+
+def test_old_multiplayer_selection_opens_its_replacement():
+    at = AppTest.from_file(APP_FILE, default_timeout=120)
+    at.query_params["view"] = "Data Story"
+    at.session_state["story"] = "multiplayer"
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == "multiplayer_longevity"
+    assert any('class="op-name">What Makes Multiplayer Games Last?' in node.value for node in at.markdown)
 
 
 def test_story_is_one_article_with_every_section():
