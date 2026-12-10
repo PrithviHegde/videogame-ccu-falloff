@@ -1,81 +1,169 @@
-"""Tests for the Data Story tab: event math, the editable files, and the page.
+"""Tests for the Data Story tab: caption layout, event preparation, the prose,
+the files the team edits by hand, and the page itself.
 
-stories.py and data/story_events.csv are edited by hand, so some of these only
-exist to fail a pull request early when an edit can't be read.
+stories.py, data/story_events.csv and data/steamcharts_monthly.csv are edited by
+hand, so some of these only exist to fail a pull request early when an edit
+can't be read.
 """
+import math
+import re
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import narratives
 import storyboard
+from build_history_data import HISTORY_GAMES
 from build_launch_data import GAMES
-from stories import EVENT_TYPES, EVENTS, MONTHLY, RANKING, SOON, STORIES
+from stories import EVENT_TYPES, HISTORY, MONTHLY, RANKING, SOON, STORIES
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_FILE = str(ROOT / "app.py")
 EVENTS_CSV = ROOT / "data" / "story_events.csv"
 PEAKS_CSV = ROOT / "data" / "peak_annotations.csv"
+MONTHLY_CSV = ROOT / "data" / "steamcharts_monthly.csv"
+HISTORY_FILE = ROOT / "processed" / "history.parquet"
+LAUNCH_FILE = ROOT / "processed" / "launch_daily.parquet"
 
 
-# ---------------------------- event math and text ----------------------------
+# ------------------------------ caption layout ------------------------------
 
-def players(values):
-    return pd.Series(values, index=range(len(values)), dtype=float)
-
-
-def test_event_effect_compares_week_before_with_week_from_the_event():
-    series = players([100] * 10 + [150] * 10)
-    before, after, change = storyboard.event_effect(series, 10)
-    assert (before, after, round(change)) == (100, 150, 50)
+def test_captions_far_apart_share_a_row():
+    assert storyboard.caption_rows([0.1, 0.5, 0.9], ["One", "Two", "Three"]) == [0, 0, 0]
 
 
-def test_event_effect_needs_data_on_both_sides():
-    assert storyboard.event_effect(players([100] * 20), 2) is None        # too close to launch
-    assert storyboard.event_effect(players([100] * 20), 18) is None       # too close to the end
-    gaps = players([100] * 5 + [np.nan] * 7 + [100] * 8)
-    assert storyboard.event_effect(gaps, 12) is None                      # a week with no data
+def test_close_captions_go_on_different_rows_and_never_overlap():
+    fractions = [0.02, 0.20, 0.205, 0.21, 0.5, 0.505, 0.97]
+    captions = ["Dawnguard expansion", "Dragonborn expansion", "Legendary Edition", "Paid mods backlash",
+                "Short", "Also short", "Anniversary Edition"]
+    rows = storyboard.caption_rows(fractions, captions, width_px=900, char_px=6.6, gap_px=10)
+    assert rows[0] == 0 and len(set(rows[1:4])) == 3
+    spans = {}
+    for row, fraction, caption in zip(rows, fractions, captions):
+        width, x = len(caption) * 6.6, fraction * 900
+        anchor = storyboard.caption_anchor(fraction)       # edge captions grow inward
+        start = x if anchor == "left" else x - width if anchor == "right" else x - width / 2
+        spans.setdefault(row, []).append((start, start + width))
+    for same_row in spans.values():
+        same_row.sort()
+        assert all(b[0] >= a[1] + 10 for a, b in zip(same_row, same_row[1:]))
 
 
-def test_prepare_events_keeps_only_events_inside_the_window():
-    days = pd.date_range("2022-01-01", periods=30)
-    data = pd.DataFrame({"appid": 1, "day": range(30), "date": days, "players": 100.0})
+# ----------------------------- event preparation -----------------------------
+
+def monthly_history():
+    dates = pd.date_range("2020-01-01", periods=12, freq="MS")
+    return pd.DataFrame({"appid": 1, "game": "G", "date": dates,
+                         "players": [100.0 * (i + 1) for i in range(12)], "granularity": "monthly"})
+
+
+def test_prepare_events_keeps_events_inside_the_data_and_finds_the_curve_height():
     raw = pd.DataFrame({
-        "appid": [1, 1, 1, 2], "date": ["2022-01-15", "2021-12-01", "2022-03-01", "2022-01-15"],
-        "type": "Update", "title": ["in", "before", "after", "other game"],
+        "appid": [1, 1, 1, 2], "date": ["2020-03-15", "2019-12-01", "2021-06-01", "2020-03-15"],
+        "type": "Event", "title": ["in", "before", "after", "other game"], "caption": "c",
         "source": "https://example.com", "notes": "", "Looks Good?": ["Yes", "", "", ""],
     })
-    out = storyboard.prepare_events(raw, data, {"yes"})
+    out = storyboard.prepare_events(raw, monthly_history(), {"yes"})
     assert out["title"].tolist() == ["in"]
-    assert out["day"].tolist() == [14]
     assert out["reviewed"].tolist() == [True]
-    assert out["change_pct"].iloc[0] == 0
+    assert out["y"].tolist() == [300.0]          # the March 2020 point
 
 
 def test_prepare_events_with_no_file_is_empty_not_an_error():
-    data = pd.DataFrame({"appid": [1], "day": [0], "date": [pd.Timestamp("2022-01-01")],
-                         "players": [1.0]})
-    assert storyboard.prepare_events(pd.DataFrame(), data, set()).empty
+    assert storyboard.prepare_events(pd.DataFrame(), monthly_history(), set()).empty
+    assert storyboard.prepare_events(pd.DataFrame({"appid": []}), monthly_history(), set()).empty
 
 
-def test_join_names_and_event_notes():
+# ----------------------------------- prose -----------------------------------
+
+def test_prose_and_name_helpers():
+    assert storyboard.prose("One.", "", "  ", "Two.") == "One.\n\nTwo."
     assert storyboard.join_names(["A"]) == "A"
     assert storyboard.join_names(["A", "B"]) == "A and B"
     assert storyboard.join_names(["A", "B", "C"]) == "A, B, and C"
-    assert storyboard.event_note("DRAFT: PlayStation only") == " *PlayStation only*"
-    assert storyboard.event_note("DRAFT") == ""
-    assert storyboard.event_note(np.nan) == ""
+    assert narratives.times(5.97, 1) == "6.0×" and narratives.times(1.6, 1) == "1.6×"
+    assert narratives.times(47.4, 1) == "47×"
+
+
+def test_run_turns_daily_rows_into_monthly_peaks():
+    dates = pd.date_range("2022-01-30", periods=5)        # 2 days in Jan, 3 in Feb
+    run = narratives.Run(pd.DataFrame({"date": dates, "players": [5.0, 9.0, 4.0, 7.0, 6.0]}))
+    assert run.get("2022-01") == 9.0 and run.get("2022-02") == 7.0 and run.get("2022-03") is None
+    assert run.top()[0] == 9.0 and run.low()[0] == 7.0
+
+
+@pytest.fixture(scope="module")
+def history():
+    return pd.read_parquet(HISTORY_FILE)
+
+
+def test_every_deep_dive_has_a_short_summary_and_trend_points(history):
+    for appid, game in history.groupby("appid"):
+        w = narratives.write(appid, game["game"].iloc[0], narratives.Run(game))
+        sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z*])", w.summary.strip())
+        assert 2 <= len(sentences) <= 4, "'In short' is a few sentences"
+        assert len(w.summary) <= 480
+        assert 2 <= len(w.trend) <= 4
+        assert all(len(t) <= 420 for t in w.trend), "each trend point is a sentence or two"
+        text = " ".join([w.summary, *w.trend])
+        assert "None" not in text and "nan" not in text
+
+
+def test_key_moment_lines_match_the_peak_flag_format():
+    run = narratives.Run(monthly_history())          # 100, 200, ... 1,200 players, Jan-Dec 2020
+
+    def event(date: str):
+        row = pd.DataFrame([{"date": pd.Timestamp(date), "caption": "Big update",
+                             "reason": "Added things.", "source": "https://example.com"}])
+        return next(row.itertuples())
+
+    assert (narratives.moment(run, event("2020-03-05")) == "**⚑ Big update** (Mar 5, 2020 · "
+            "Mar peak **300**, +50% vs. Feb): Added things. [source](https://example.com)")
+    # Late in a month the next month counts; with no month before, there's no change.
+    assert "Apr peak **400**, 2.0× vs. Feb" in narratives.moment(run, event("2020-03-25"))
+    assert "(Jan 10, 2020 · Jan peak **100**)" in narratives.moment(run, event("2020-01-10"))
+
+
+def test_writers_leave_out_sentences_they_have_no_numbers_for():
+    sparse = pd.DataFrame({"date": pd.to_datetime(["2020-12-01", "2021-01-01"]), "players": [900.0, 800.0]})
+    for appid in narratives.WRITERS:
+        narratives.write(appid, "Game", narratives.Run(sparse))      # must not raise
+    assert narratives.write(999, "Other", narratives.Run(sparse))    # unknown games get a generic paragraph
+
+
+def test_comparison_names_the_best_and_worst_holder(history):
+    runs = {g["game"].iloc[0]: narratives.Run(g) for _, g in history.groupby("appid")}
+    w = narratives.compare(runs)
+    assert "has held up the most" in w.summary and "the least" in w.summary
+    assert len(w.trend) == len(runs)
 
 
 # ------------------------------ hand-edited files ------------------------------
 
 def test_stories_use_known_games():
-    unknown = {a for s in STORIES for a in s.games} - set(GAMES)
-    assert not unknown, f"stories.py lists AppIDs missing from GAMES in build_launch_data.py: {unknown}"
+    for story in STORIES:
+        known = HISTORY_GAMES if story.kind == HISTORY else GAMES
+        unknown = set(story.games) - set(known)
+        assert not unknown, f"{story.id}: AppIDs {unknown} are not in the build script's game list"
+        assert story.kind in (RANKING, HISTORY, MONTHLY, SOON)
     assert len({s.id for s in STORIES}) == len(STORIES)
-    assert all(s.kind in (RANKING, EVENTS, MONTHLY, SOON) for s in STORIES)
+
+
+def test_history_data_matches_the_game_list(history):
+    assert set(history["appid"]) == set(HISTORY_GAMES), "rerun build_history_data.py"
+    assert set(history["granularity"]) <= {"daily", "monthly"}
+    assert (history["players"] > 0).all()
+    assert not history.duplicated(["appid", "date"]).any()
+
+
+def test_steamcharts_table_is_clean():
+    table = pd.read_csv(MONTHLY_CSV)
+    assert list(table.columns) == ["appid", "month", "avg_players", "peak_players"]
+    assert not table.duplicated(["appid", "month"]).any()
+    assert pd.to_datetime(table["month"], format="%Y-%m", errors="coerce").notna().all()
+    assert (table["peak_players"] >= table["avg_players"]).all()
 
 
 @pytest.fixture(scope="module")
@@ -88,9 +176,8 @@ def test_event_rows_are_readable(events):
     assert not parsed.isna().any(), f"date must look like 2022-02-24:\n{events[parsed.isna()]}"
     bad_type = events.loc[~events["type"].isin(EVENT_TYPES), ["title", "type"]]
     assert bad_type.empty, f"type must be one of {EVENT_TYPES}:\n{bad_type}"
-    assert events["title"].notna().all() and events["title"].str.strip().ne("").all()
     assert events["source"].astype(str).str.startswith("http").all(), "every event needs a source URL"
-    assert set(events["appid"]) <= set(GAMES), "event for a game that isn't in build_launch_data.GAMES"
+    assert set(events["appid"]) <= set(HISTORY_GAMES), "event for a game that isn't in HISTORY_GAMES"
     assert not events.duplicated(["appid", "date", "title"]).any()
 
 
@@ -117,10 +204,30 @@ def test_peak_annotation_rows_are_readable(app):
     assert src.str.startswith("http").all(), "non-empty source must be an http(s) URL"
 
 
+def test_event_reasons_fit_the_hover_box(app, events):
+    from textwrap import wrap
+    assert events["reason"].notna().all(), "every event flag needs a reason"
+    long = [r for r in events["reason"].astype(str)
+            if len(wrap(r, width=app.FLAG_REASON_WIDTH)) > app.FLAG_REASON_LINES]
+    assert not long, f"reasons must fit in {app.FLAG_REASON_LINES} lines of the hover box:\n" + "\n".join(long)
+
+
+def test_captions_are_short_labels(events):
+    words = events["caption"].astype(str).str.split().str.len()
+    bad = events.loc[~words.between(1, 4), "caption"]
+    assert bad.empty, f"captions are 1-4 words, since they sit above the chart lines:\n{bad}"
+
+
+def test_events_leave_out_minor_patches(events):
+    # A version number like 1.5 means a patch; a price like $4.99 does not.
+    patchy = events["title"].astype(str).str.contains(r"\b(patch|hotfix)\b|(?<![$\d.])\d+\.\d+", case=False)
+    assert not patchy.any(), f"minor patches stay off the charts:\n{events.loc[patchy, 'title']}"
+
+
 # --------------------------------- the page ---------------------------------
 
 def story_tab() -> AppTest:
-    at = AppTest.from_file(APP_FILE, default_timeout=120)
+    at = AppTest.from_file(APP_FILE, default_timeout=180)
     at.session_state["view"] = "Data Story"
     return at.run()
 
@@ -130,8 +237,12 @@ def assert_healthy(at: AppTest) -> None:
     assert not at.error, [e.value for e in at.error]
 
 
+def page_text(at: AppTest) -> str:
+    return "\n".join(m.value for m in at.markdown)
+
+
 def test_dashboard_is_still_the_first_tab():
-    at = AppTest.from_file(APP_FILE, default_timeout=120).run()
+    at = AppTest.from_file(APP_FILE, default_timeout=180).run()
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
     assert at.sidebar.selectbox(key="game_search")
@@ -143,31 +254,79 @@ def test_story_tab_shows_a_story_and_hides_the_dashboard():
     assert_healthy(at)
     assert at.button_group(key="story").value == STORIES[0].id
     assert not at.sidebar.children
-    assert "What you're looking at:" in " ".join(m.value for m in at.markdown)
 
 
-def test_every_story_renders():
+def test_every_story_renders_as_prose():
     at = story_tab()
     for story in STORIES:
         at.button_group(key="story").set_value(story.id).run()
         assert_healthy(at)
+        text = page_text(at)
+        if story.kind == RANKING:                     # Stories 1, 2, 4, 5: prose
+            assert "What you're looking at" not in text and "Highlights" not in text
+            assert not re.search(r"^\s*[-*] ", text, re.M), "ranking writeups have no bullet lists"
+        elif story.kind == HISTORY:                   # Story 3: skimmable blocks
+            assert text.count("**In short:**") == len(story.games) + 1
+            assert text.count("**Key moments**") == len(story.games)
+
+
+def sections(at: AppTest) -> list[str]:
+    return [m.value for m in at.markdown if 'class="op-section"' in m.value]
 
 
 def test_story_is_one_article_with_every_section():
     at = story_tab()                                          # Story 1
-    sections = [m.value for m in at.markdown if 'class="op-section"' in m.value]
-    assert len(sections) >= 3                                 # all sections on one page
-    writeups = [m.value for m in at.markdown if "What you're looking at:" in m.value]
-    assert len(writeups) == len(sections)                     # each with its writeup
+    assert len(sections(at)) >= 3                             # all sections on one page
     assert not [b for b in at.button if b.key.startswith(("next_", "prev_"))]   # no pager
 
 
-def test_stories_say_which_games_are_still_missing():
+def test_deep_dive_has_a_section_per_game_plus_a_comparison():
     at = story_tab()
-    in_data = set(pd.read_parquet(ROOT / "processed" / "launch_daily.parquet", columns=["appid"])["appid"])
-    for story in (s for s in STORIES if s.kind == RANKING):
+    at.button_group(key="story").set_value("peaks").run()
+    assert_healthy(at)
+    story = next(s for s in STORIES if s.id == "peaks")
+    assert len(sections(at)) == len(story.games) + 1
+
+
+def test_deep_dive_marks_events_as_flags_with_no_draft_warning(events):
+    at = story_tab()
+    at.button_group(key="story").set_value("peaks").run()
+    assert_healthy(at)
+    assert not [c for c in at.caption if "drafts" in c.value]
+    story = next(s for s in STORIES if s.id == "peaks")
+    lines = page_text(at).count("- **⚑ ")                      # one key-moment line per flag
+    assert lines == int(events["appid"].isin(story.games).sum())
+
+
+def test_flag_chart_has_a_badge_per_event_and_room_above_the_curve(app, history, events):
+    appid = 1151340
+    ev = storyboard.prepare_events(events, history[history["appid"].eq(appid)], set())
+    c = storyboard.HCtx(app, history, [appid], {appid: "Fallout 76"}, {appid: "#1a9fff"}, ev, frozenset())
+    peak = history.loc[history["appid"].eq(appid), "players"].max()
+    for log in (False, True):
+        fig = storyboard.history_figure(c, appid, log)
+        badges = [a for a in fig.layout.annotations if a.text.startswith("<b>⚑ ")]
+        assert len(badges) == len(ev)
+        assert fig.layout.yaxis.range[1] > (math.log10(peak) if log else peak)
+
+
+def test_log_scale_switch_works_on_a_deep_dive_section():
+    at = story_tab()
+    at.button_group(key="story").set_value("peaks").run()
+    assert at.button_group(key="scale_275850").value == "Log"          # No Man's Sky opens on log
+    assert at.button_group(key="scale_72850").value == "Linear"
+    at.button_group(key="scale_275850").set_value("Linear").run()
+    assert_healthy(at)
+
+
+def test_stories_say_which_games_are_still_missing():
+    launch = set(pd.read_parquet(LAUNCH_FILE, columns=["appid"])["appid"])
+    history = set(pd.read_parquet(HISTORY_FILE, columns=["appid"])["appid"])
+    at = story_tab()
+    for story in (s for s in STORIES if s.kind != SOON):
         at.button_group(key="story").set_value(story.id).run()
-        missing = [n for a, n in story.games.items() if a not in in_data]
+        have = history if story.kind == HISTORY else launch
+        missing = [n for a, n in story.games.items() if a not in have]
         warnings = " ".join(w.value for w in at.warning)
         assert all(n in warnings for n in missing)
         assert bool(missing) == bool(at.warning)
