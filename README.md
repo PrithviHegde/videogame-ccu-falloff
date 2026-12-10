@@ -16,10 +16,12 @@ An interactive look at the first 180 days after release for well-known Steam gam
 - **Comparisons.** Pick several games and view them on one chart (as % of each game's own peak, so big and small games share a scale) or side by side. A strip under the chart lines up each game's stages.
 - **Controls.** Zoom from 14 to 180 days, switch between % of peak and player counts, and between days since release and calendar dates.
 - **Picking games and filters.** Search for games above the chart. The filters in the left panel (launch price, release year, genre, game type, publisher) narrow that list, and when you pick games they move to frame them, so the list shows similar games: picking Elden Ring suggests the other single-player RPGs from 2020–2024. A red dot marks any filter that's in use; *Clear filters* shows every game again.
-- **Data Story tab.** A second tab next to the dashboard with four stories you can pick from. Each story is a series of pages: use the **‹ ›** arrows to move through them. Every page has one chart and a writeup underneath that walks through it and points out the highlights (the writeups are generated from the numbers, so they stay right when the games change).
-  1. **Singleplayer Top 5** and 2. **Multiplayer Top 5**: launch size, falloff, where each game settles, and each game on its own.
-  3. **Peaks + Falloffs**: updates, DLC and mod releases marked on a game's curve, with average players in the 7 days before and after each one.
-  4. **TGA player-support winners**: a placeholder until the team decides what it covers.
+- **Data Story tab.** Choose one of five scrolling articles with charts and writeups.
+  1. **Singleplayer Top 5** compares launch size, falloff, and where each game settles.
+  2. **What Makes Multiplayer Games Last?** explores long-term player activity across five multiplayer games.
+  3. **Peaks + Falloffs** follows the full Steam histories of five games, marks major events on their curves, and compares each game against its best month.
+  4. **Friendslop** compares the first 180 days of five co-op games.
+  5. **Free Games Falloff** compares launch and falloff patterns for free-to-play games.
 
 Games currently included: see `GAMES` in `build_launch_data.py` (19 games at the moment, from Skyrim in 2011 to Oblivion Remastered in 2025).
 
@@ -44,7 +46,7 @@ pytest                    # runs the tests (a few seconds)
 
 ## Multiplayer Longevity dataset
 
-Story 6 reads `processed/multiplayer_monthly.parquet` on a clean checkout. The file is
+Story 2 reads `processed/multiplayer_monthly.parquet` on a clean checkout. The file is
 a fixed monthly [SteamCharts](https://steamcharts.com/about) snapshot through **November 2026**.
 Its 655 rows contain App ID, calendar month, monthly average CCU, monthly peak CCU, and
 the source label. These are Steam observations, including for New World after its console launch.
@@ -84,11 +86,15 @@ before publishing the snapshot.
 
 ## Editing the Data Story
 
-- **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). Order there is the order on the charts. A game that isn't in `processed/launch_daily.parquet` yet is listed as "waiting for player data" on the page, and appears by itself once you add it (see *Adding a game*).
+- **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). The list sets the chart order. Ranking stories read `processed/launch_daily.parquet`. Peaks + Falloffs reads `processed/history.parquet`. Missing games appear in a warning until their data is available.
 - **Games waiting for data:** Hogwarts Legacy, PUBG: Battlegrounds, Counter-Strike 2 and Battlefield 6 are already in `GAMES` in `build_launch_data.py`. Download their SteamDB exports (the steps below) and run `python build_launch_data.py`, then `python build_game_info.py`. Counter-Strike 2 starts on its 2023-09-27 launch, not the 2012 date on the shared Steam page.
 - **Events (story 3, Peaks + Falloffs):** one row per event in `data/story_events.csv`, drawn as a ⚑ flag on the game's chart (like the peak flags in stories 1 and 2) and listed under "Key moments" in its writeup: `appid`, `date` (`2022-03-17`), `type` (`Update`, `DLC`, `Edition`, `Mods`, `Sale`, `Media` or `Event`), `title`, `caption` (the 1–4 word flag label), `reason` (one short line for the hover box and the writeup; it must fit in two lines of 64 characters), `source` (a link), `notes`, and **Looks Good?** once someone has checked the date against the source. Only add events that clearly matter to the story: big expansions, new editions, launches, outside moments like a TV show. Leave out patches and minor updates; the writeup's trend points can mention smaller events without a flag.
 - **Peak flags (`data/peak_annotations.csv`):** adds compact `⚑ Label` flags above notable player spikes across both Data Story and Interactive charts, with hover explanations and Highlights bullets. Only rows marked `isHumanVerified=True` are shown on the UI (see *Creating and evaluating peak flags* below).
-- **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` stories compare their games, `EVENTS` stories use the events file, `SOON` is a placeholder.
+- **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` compares launch and falloff, `HISTORY` uses the full-history dataset and events file, `MONTHLY` renders the multiplayer longevity analysis, and `SOON` is a placeholder.
+
+## Deep-dive data
+
+Peaks + Falloffs uses the committed `processed/history.parquet`. To update it, run `python build_history_data.py`. The builder uses daily peaks from a manually downloaded full-history SteamDB export when available, and monthly peaks from `data/steamcharts_monthly.csv` otherwise. The game's default chart scale is set by `log_games` in `stories.py`.
 
 ## Adding a game
 

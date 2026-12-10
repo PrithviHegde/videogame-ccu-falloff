@@ -16,9 +16,9 @@ at the same time (concurrent players), NOT unique users or retention.
 from __future__ import annotations
 
 import colorsys
+from contextlib import nullcontext
 from datetime import date
 from functools import partial
-from hashlib import blake2s
 from html import escape
 from pathlib import Path
 import math
@@ -32,6 +32,7 @@ from plotly.subplots import make_subplots
 import streamlit as st
 
 from comparison_chart import render_comparison_chart
+import dashboard_sidebar as sidebar
 import storyboard
 SIDEBAR_WIDTH = 360
 st.set_page_config(
@@ -55,16 +56,19 @@ REVIEWED = {"yes", "y", "true", "1", "x", "✓", "✔", "ok", "looks good"}   # 
 MAX_DAYS = 180           # data loaded and plotted; the slider zooms within it
 MIN_DAYS = 14
 SMOOTH_DAYS = 7          # rolling average that evens out weekend bumps
-CHART_TOP_ONE_GAME = 520   # px taken by everything above and below the chart, with the stage cards
-CHART_TOP_SEVERAL = 442    # ... without them (several games)
-CHART_MIN_HEIGHT = 300     # the chart never gets shorter than this
-CHART_HEIGHT = 350       # one game (px); with several, the line chart is shorter and
+CHART_HEIGHT = "clamp(400px, min(50dvh, var(--op-chart-available, 100dvh)), 680px)"
 STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
 STRIP_ROW_MANY = 26       # ... with more than STRIP_FULL_ROWS games, so the page still fits
 STRIP_FULL_ROWS = 4
-CHART_MIN_HEIGHT_MANY = 240   # the chart's minimum with more than STRIP_FULL_ROWS games
-PANEL_MIN_HEIGHT = 300   # minimum chart height per row of small multiples
-GAME_LABEL_WIDTH = 22
+PANEL_MIN_HEIGHT = 350   # minimum chart height per row of small multiples
+PANEL_ROW_GAP = 92       # clearance for panel headers and axis labels
+PANEL_STACK_WIDTH = 580
+STAGE_COMPACT_WIDTH = 500
+STAGE_COMPACT_MARGIN = 113
+STAGE_LABEL_MIN_MARGIN = 96
+STAGE_LABEL_MAX_MARGIN = 216
+STAGE_LABEL_EXTRA_SPACE = 28  # stage icon and space between label and bar
+STAGE_LABEL_CHAR_WIDTH = 7   # conservative estimate at the 12 px tick font
 PANEL_NAMES = {72850: "Skyrim", 2623190: "Oblivion Remastered"}
 TAIL_DAYS = 30           # the settled level is the average of the last 30 days
 LAUNCH_WEEK = 7          # "launch week" = days 0-6
@@ -80,43 +84,18 @@ HEADING = "#ffffff"
 PANEL = "#16202d"        # Steam's content panels
 FONT = "Figtree, Arial, sans-serif"
 DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
-# One color per game, in this fixed order. Validated for color-blind separation
-# and contrast on the navy background (dataviz palette checks); slot 1 is Steam blue.
+# Categorical colors shared by the dashboard and Storyboard.
 PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
 MAX_GAMES = len(PALETTE)
-# Fixed dashboard colors by Steam AppID. Keep the original colors for the first
-# eight games and use nearby hues with different brightness for the wider catalog.
-GAME_COLORS = {
-    1245620: PALETTE[0],  # Elden Ring
-    1091500: PALETTE[1],  # Cyberpunk 2077
-    2358720: PALETTE[2],  # Black Myth: Wukong
-    377160: PALETTE[3],   # Fallout 4
-    72850: PALETTE[4],    # Skyrim
-    1086940: PALETTE[5],  # Baldur's Gate 3
-    1716740: PALETTE[6],  # Starfield
-    2623190: PALETTE[7],  # Oblivion Remastered
-    2767030: "#f28f82",   # Marvel Rivals
-    582160: "#72bce7",    # Assassin's Creed Origins
-    22380: "#c1a9fa",     # Fallout: New Vegas
-    252950: "#82d065",    # Rocket League
-    367520: "#f196ce",    # Hollow Knight
-    1151340: "#58bed1",   # Fallout 76
-    1172470: "#40d8bd",   # Apex Legends
-    1222140: "#f3ab64",   # Detroit: Become Human
-    427520: "#cfcd54",    # Factorio
-    990080: "#c5a3ec",    # Hogwarts Legacy
-    578080: "#dc9e48",    # PUBG: Battlegrounds
-    730: "#f1df8b",       # Counter-Strike 2
-    2807960: "#8a9df4",   # Battlefield 6
-    3241660: "#f3c77c",   # R.E.P.O.
-    1966720: "#ea6faf",   # Lethal Company
-    4704690: "#68c895",   # MECCHA CHAMELEON
-    739630: "#8caee8",    # Phasmophobia
-    3527290: "#e78b53",   # PEAK
-    1599340: "#e4c052",   # Lost Ark
-    2074920: "#b17ce8",   # The First Descendant
-    2139460: "#b4d872",   # Once Human
-    2429640: "#72abf0",   # Throne and Liberty
+STEAM_CAPSULE_ROOT = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps"
+# Current small capsule paths from Steam's Store metadata where the default URL
+# is missing or doesn't contain the current artwork.
+STEAM_CAPSULE_FILES = {
+    2623190: "4efc3257aabd776d4624da40146fb021d1ef5b38/capsule_231x87.jpg",
+    2807960: "d7ae078e0a543a97ff5a5d72165999535b0b1cdc/capsule_231x87.jpg",
+    3241660: "be0c8d662bb4c8749736fd8fe336bc5d27bb3618/capsule_231x87_alt_assets_3.jpg",
+    3527290: "1844964d7a353e50eb3cc979ea922729d8c1b0ad/capsule_231x87.jpg",
+    4704690: "18d14b8bd834e30a6a25df5ccd7f0a6e644f1577/capsule_231x87.jpg",
 }
 # Stage colors follow Steam's review colors: blue = positive (growth),
 # orange-red = negative (falloff), gold = mixed (settled).
@@ -147,7 +126,8 @@ st.markdown(
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
     .block-container:has(.op-hero){
       --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
-      --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24)
+      --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24);
+      --op-hero-gap:14px
     }
     .block-container:has(.op-hero) > [data-testid="stVerticalBlock"]{gap:.65rem}
     h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
@@ -171,6 +151,7 @@ st.markdown(
     .op-hero{font-family:'Barlow Condensed',Figtree,sans-serif;
       font-size:clamp(1.875rem,1.125rem + 2.65vw,3rem);font-weight:700;
       color:#ffffff;line-height:1.08;letter-spacing:.005em;margin:-.5rem 0 0;text-wrap:balance}
+    .block-container:has(.op-hero) .op-hero{padding-bottom:var(--op-hero-gap)}
     [data-testid="stMarkdownContainer"]:has(> .op-hero){margin-bottom:0!important}
     .op-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:2.1rem;color:#ffffff;
       font-weight:700;letter-spacing:.005em;line-height:1.15}
@@ -183,25 +164,23 @@ st.markdown(
     [data-testid="stMarkdownContainer"] p,[data-testid="stMarkdownContainer"] li{font-size:1.02rem}
     [data-testid="stMarkdownContainer"]:has(> .op-name){margin-bottom:0!important}
     .op-pick{font-size:1.15rem;font-weight:700;color:#ffffff;line-height:1.2}
-    .op-picksub{font-size:.95rem;color:#8f98a0;margin-top:2px}
-    .op-hidden{font-size:.95rem;color:#f08c5c;margin-top:-.4rem}
     [data-testid="stMarkdownContainer"]:has(> .op-pick){margin-bottom:0!important}
     .st-key-chart_box,.op-card{
       background:var(--op-panel-bg);border:1px solid var(--op-panel-border);
       border-radius:var(--op-panel-radius);padding:var(--op-panel-padding);box-shadow:var(--op-panel-shadow)
     }
     .op-axis{min-width:0;margin:0;padding:0;border:0}
-    .op-axis legend{padding:0;margin-bottom:.25rem;font-size:1rem}
+    .op-axis legend{padding:0}
     .op-axis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     .op-axis-options label{
-      position:relative;display:grid;place-items:center;min-height:32px;padding:.25rem .35rem;
-      border:1px solid #2a3f55;background:#1b2838;text-align:center;font-size:.9rem
+      position:relative;display:grid;place-items:center;
+      border:1px solid #2a3f55;background:#1b2838
     }
     .op-axis-options label:first-child{border-radius:4px 0 0 4px}
     .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
     .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
     .op-axis-options label:has(input:checked){
-      color:#1a9fff;border-color:#1a9fff;background:rgba(26,159,255,.1)
+      border-color:#1a9fff;background:rgba(26,159,255,.1)
     }
     .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
     .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
@@ -827,12 +806,12 @@ def desaturate_flag_colors(hex_color: str, sat_scale: float = 0.60,
     return fill_hex, stroke_hex
 
 
-def game_color(appid: int) -> str:
-    """Stable dashboard color, with a deterministic fallback for new AppIDs."""
-    if appid in GAME_COLORS:
-        return GAME_COLORS[appid]
-    digest = blake2s(str(appid).encode("ascii"), digest_size=4).digest()
-    return PALETTE[int.from_bytes(digest, "big") % len(PALETTE)]
+def assign_game_colors(picked: list[int], previous: dict[int, str]) -> dict[int, str]:
+    """Preserve colors for still-selected games and assign free slots in palette order."""
+    reserved = {appid: previous[appid] for appid in picked if appid in previous}
+    used = set(reserved.values())
+    available = iter(color for color in PALETTE if color not in used)
+    return {appid: reserved[appid] if appid in reserved else next(available) for appid in picked}
 
 
 # Focus, with several games on one chart: clicking a game's line (or its stage
@@ -840,6 +819,7 @@ def game_color(appid: int) -> str:
 NORMAL = dict(width=2.5, opacity=1)
 FOCUSED = dict(width=3.5, opacity=1)
 FADED = dict(width=2, opacity=.22)
+DASHBOARD_DAILY_OPACITY = .47
 # How close (px) the pointer must be to a line to hover or click it.
 HOVER_REACH = 12
 # Plotly reports the point nearest the pointer, not the nearest line. One point
@@ -877,7 +857,7 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
              axis: str, show_daily: bool, legend: bool, fill_average: bool,
              legend_name: str | None = None, emphasize_daily: bool = False,
              look: dict | None = None, tag: int | None = None,
-             legendgroup: str | None = None, **where) -> None:
+             legendgroup: str | None = None, daily_opacity: float = .35, **where) -> None:
     """One game's lines. `emphasize_daily` swaps which of its two lines is thick.
     With several games on one chart, `look` (width, opacity) sets the game's
     weight for focus, and `tag` (its AppID) makes its lines clickable: a click
@@ -889,7 +869,8 @@ def add_game(fig: go.Figure, game: pd.DataFrame, name: str, color: str, units: s
     look = look or NORMAL
     front = dict(width=look["width"], opacity=look["opacity"])
     back = dict(width=1, opacity=.35 * look["opacity"])
-    daily_look, average_look = (front, back) if emphasize_daily else (back, front)
+    daily_back = dict(back, opacity=daily_opacity * look["opacity"])
+    daily_look, average_look = (front, back) if emphasize_daily else (daily_back, front)
     # Clickable lines: hover and clicks go to the hit points instead. The lines
     # still carry the AppID, for clicks on the game's name in the legend.
     hover = (dict(hoverinfo="skip", customdata=[tag] * len(game)) if tag is not None else {})
@@ -979,17 +960,26 @@ REFERENCE_LINE = dict(width=1.5, dash="dot")
 REFERENCE_OPACITY = .55     # see-through, so it never hides the text in the bars
 
 
-def strip_left_margin(ids: list[int], names: dict, labels: dict[int, list[str]] | None = None) -> int:
-    """Reserve space for the stage labels and keep the two days axes aligned."""
-    if labels is not None:
-        longest_line = max(len(line) for i in ids for line in labels[i])
-        return max(72, 7 * longest_line + 24)  # room for the stage icon and axis title
+def strip_left_margin(ids: list[int], names: dict) -> int:
+    """Reserve room for the full-size game names in Data Story."""
     return int(min(290, 7 * max(len(names[i]) for i in ids) + 44))
 
 
-def strip_height(ids: list[int]) -> int:
+def dashboard_stage_labels(ids: list[int], names: dict, max_margin: int = STAGE_LABEL_MAX_MARGIN
+                           ) -> tuple[dict[int, list[str]], int]:
+    """Fit at most two label lines and return the left margin shared by both plots."""
+    line_limit = (max_margin - STAGE_LABEL_EXTRA_SPACE) // STAGE_LABEL_CHAR_WIDTH
+    labels = {appid: wrap(names[appid], width=line_limit, max_lines=2, placeholder="…")
+              for appid in ids}
+    longest = max(len(line) for lines in labels.values() for line in lines)
+    left = longest * STAGE_LABEL_CHAR_WIDTH + STAGE_LABEL_EXTRA_SPACE
+    return labels, max(STAGE_LABEL_MIN_MARGIN, min(max_margin, left))
+
+
+def strip_height(ids: list[int], labels: dict[int, list[str]] | None = None) -> int:
     """Height (px) of the stage bars chart."""
-    row = STRIP_ROW if len(ids) <= STRIP_FULL_ROWS else STRIP_ROW_MANY
+    full_rows = len(ids) <= STRIP_FULL_ROWS or (labels and any(len(lines) > 1 for lines in labels.values()))
+    row = STRIP_ROW if full_rows else STRIP_ROW_MANY
     return row * len(ids) + 58
 
 
@@ -1056,7 +1046,7 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
                       line=dict(color=colors[appid], **REFERENCE_LINE), layer="above",
                       opacity=reference_opacity(appid, focus))
     fig.update_yaxes(range=[-.5, rows - .5], tickvals=list(range(rows)), ticktext=ticktext)
-    base_layout(fig, strip_height(ids))
+    base_layout(fig, strip_height(ids, labels))
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
     fig.update_yaxes(showgrid=False, zeroline=False, automargin=False,
@@ -1193,7 +1183,8 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
                 units: str, axis: str, days: int, left: int | None = None,
                 labels: dict[int, list[str]] | None = None, curve: str | None = None,
                 show_stage_labels: bool = True, focus: int | None = None,
-                clickable: bool = False, peaks: pd.DataFrame | None = None) -> go.Figure:
+                clickable: bool = False, peaks: pd.DataFrame | None = None,
+                dashboard: bool = False) -> go.Figure:
     """The line chart. It has no fixed height: it stretches to the bottom of the
     window (see the chart box on the page). With several games on the days axis,
     the stage bars are a separate chart below it (`stage_strip`), lined up through
@@ -1212,6 +1203,7 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
                  units, axis, show_daily=single or curve is not None, legend=legend,
                  fill_average=single, legend_name=legend_name, emphasize_daily=curve == DAILY_PEAK,
+                 daily_opacity=DASHBOARD_DAILY_OPACITY if dashboard else .35,
                  look=look, tag=appid if clickable else None, legendgroup=str(appid))
         for trace in fig.data:
             if trace.legendrank is None and trace.showlegend:
@@ -1302,7 +1294,7 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         top, bottom = 68, 48
         # Leave room for the next header and the preceding row's x tick labels.
         min_plot_height = PANEL_MIN_HEIGHT * nrows - top - bottom
-        vertical_spacing = 92 / min_plot_height if nrows > 1 else 0
+        vertical_spacing = PANEL_ROW_GAP / min_plot_height if nrows > 1 else 0
     fig = make_subplots(rows=nrows, cols=ncols, subplot_titles=titles,
                         vertical_spacing=vertical_spacing, horizontal_spacing=.07)
     for i, appid in enumerate(ids):
@@ -1311,6 +1303,7 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
         game = data.loc[data["appid"].eq(appid)]
         add_game(fig, game, names[appid], colors[appid], units, axis,
                  show_daily=True, legend=False, fill_average=True,
+                 daily_opacity=DASHBOARD_DAILY_OPACITY if dashboard else .35,
                  emphasize_daily=curve == DAILY_PEAK, legendgroup=str(appid), **where)
         n = r * ncols + c + 1
         suffix = "" if n == 1 else str(n)
@@ -1364,6 +1357,22 @@ def small_multiples(data: pd.DataFrame, ids: list[int], stages: dict, colors: di
             ) and units == PCT:
                 fig.update_yaxes(range=[0, 124], tickvals=[0, 50, 100], **where)
     return fig
+
+
+def stacked_panel_layout(figure: go.Figure, count: int) -> dict:
+    """Move the existing dashboard axes and their annotations into one column."""
+    layout = figure.layout.to_plotly_json()
+    margins = layout["margin"]
+    plot_height = PANEL_MIN_HEIGHT * count - margins["t"] - margins["b"]
+    spacing = PANEL_ROW_GAP / plot_height if count > 1 else 0
+    grid = make_subplots(rows=count, cols=1, vertical_spacing=spacing)
+    for index in range(count):
+        suffix = "" if index == 0 else str(index + 1)
+        for axis in (f"xaxis{suffix}", f"yaxis{suffix}"):
+            layout[axis]["domain"] = grid.layout[axis].domain
+        if index < count - 1:
+            layout[f"xaxis{suffix}"].pop("title", None)
+    return layout
 
 
 # ------------------------------ page ------------------------------
@@ -1624,33 +1633,85 @@ if tab_story.open:
 
 # Write the saved values before creating the widgets so Streamlit sends them to the browser.
 state.update(state.pop("dashboard_state", {}))
-
 # Interactive sidebar styles are emitted only on the Interactive tab.
 st.html("""
     <style>
-    :is(.st-key-game_controls,.st-key-display_settings) .op-side-heading{
-      font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.45rem;font-weight:700;
-      line-height:1.05;text-transform:uppercase;letter-spacing:.065em;margin:0
+    .st-key-game_picker button[aria-haspopup="dialog"]{
+      height:2.5rem;min-height:2.5rem;padding:0;padding-inline:12px 8px;
+      border:1px solid #2a3f55;border-radius:4px;background:#223449;color:#F1F5F9;
+      text-align:left
     }
-    .st-key-game_controls .op-side-heading{color:#66c0f4!important}
-    .st-key-display_settings{margin-top:.25rem;padding-top:1rem;border-top:1px solid rgba(126,156,185,.18)}
-    .st-key-display_settings .op-side-heading{font-size:1.22rem}
-    .st-key-game_controls [data-testid="stExpander"] summary{padding:.45rem .65rem}
+    .st-key-game_picker button[aria-haspopup="dialog"]:focus-visible{border-color:#66c0f4}
+    .st-key-game_picker button[aria-haspopup="dialog"] > div{
+      width:100%;justify-content:space-between;margin-inline-end:0
+    }
+    .st-key-game_picker button[aria-haspopup="dialog"] > div > div:first-child{
+      flex:1;min-width:0;justify-content:flex-start
+    }
+    /* The stretched popover supplies the trigger width as its minimum. Stop
+       intrinsic content width from widening the panel beyond that minimum. */
+    [role="dialog"]:has(.st-key-game_picker_content){
+      width:min-content;contain:inline-size;padding:.25rem .25rem 8px;
+      border-color:#2a3f55;border-radius:4px;background:#1b2838
+    }
+    [role="dialog"] .st-key-game_picker_content{row-gap:10px}
+    .st-key-game_query [data-testid="stTextInputRootElement"]{height:2rem}
+    .st-key-game_query input{padding-block:.25rem;font-size:.875rem}
+    .st-key-game_query input::placeholder{color:#a7b3bf;opacity:1}
+    .st-key-game_results button{
+      height:42px;min-height:42px;justify-content:flex-start;gap:10px;padding:0 12px;
+      border:0;border-radius:3px;color:#F1F5F9;font-weight:500;text-align:left
+    }
+    /* Background images keep failed loads in the same slot without a broken-image icon. */
+    .st-key-game_results button::before{
+      content:"";flex:0 0 80px;height:30px;border-radius:3px;
+      background:#2a3f55 var(--op-game-capsule,none) center / contain no-repeat
+    }
+    /* Streamlit centers the label div and its nested flex span by default. */
+    .st-key-game_results button > div{flex:1;width:auto;min-width:0;justify-content:flex-start}
+    :is(.st-key-game_picker button[aria-haspopup="dialog"],.st-key-game_results button) [data-has-shortcut]{
+      width:100%;min-width:0;justify-content:flex-start
+    }
+    :is(.st-key-game_picker button[aria-haspopup="dialog"],.st-key-game_results button) p{
+      font-size:.975rem;font-weight:500;line-height:1.25;text-align:left
+    }
+    .st-key-game_results button p{
+      display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+      white-space:normal;overflow:hidden
+    }
+    .st-key-game_results button:is(:hover,:focus-visible){background:#223449;color:#f4f7fa}
+    .st-key-game_results button:focus-visible{outline:1px solid #66c0f4;outline-offset:-2px}
     .st-key-game_controls .st-key-selected_games{gap:0}
     .st-key-selected_games :is(.st-key-selected_games_header,[class*="st-key-selected_game_row_"]){
       display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.3rem;min-height:29px
     }
+    .st-key-selected_games [class*="st-key-selected_game_row_"]{min-height:31px}
     .st-key-selected_games [data-testid="stElementContainer"]{min-width:0}
-    .st-key-selected_games .op-selected-games-count{color:#a7b3bf;font-size:.75rem;letter-spacing:.06em;white-space:nowrap}
+    .st-key-selected_games .op-selected-games-count{
+      color:#bdcad7;font-size:.8125rem;font-weight:500;letter-spacing:.05em;white-space:nowrap
+    }
     .st-key-selected_games .op-selected-game-title{
       margin:0;border-inline-start:3px solid var(--op-game-color);padding-inline-start:.5rem;
-      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem;font-weight:400;line-height:1.2rem
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.98rem;font-weight:500;
+      line-height:1.3rem;color:#f4f7fa
     }
+    .st-key-selected_games .op-selected-game-hidden{display:flex;align-items:center;gap:6px}
+    .st-key-selected_games .op-selected-game-hidden .op-selected-game-title{
+      color:#a9b6c4;border-inline-start-color:color-mix(in srgb,var(--op-game-color) 50%,transparent)
+    }
+    .st-key-selected_games .op-visibility-icon{
+      flex:0 0 14px;overflow:hidden;color:#97a6b6;font:14px/1 "Material Symbols Rounded"
+    }
+    .st-key-selected_games .op-selected-visibility,.st-key-active_filters .op-filter-match-count{
+      margin:0;color:#a9b6c4;font-size:.8rem;line-height:1.35
+    }
+    .st-key-selected_games .op-selected-visibility{margin-top:4px}
     .st-key-selected_games [class*="st-key-selected_game_row_"]:hover{background:rgba(126,156,185,.08)}
     .st-key-selected_games button{
       height:28px;min-height:28px;min-width:0;padding:0 .3rem;color:#a7b3bf
     }
-    .st-key-selected_games_header button p{font-size:.8rem}
+    .st-key-selected_games_header button{color:#bdcad7}
+    .st-key-selected_games_header button p{font-size:.8625rem;font-weight:500;color:inherit}
     .st-key-selected_games [class*="st-key-selected_game_row_"] button{width:28px;position:relative}
     /* Keep the game's name in the remove button's accessible label. */
     .st-key-selected_games [class*="st-key-selected_game_row_"] button [data-testid="stMarkdownContainer"]{
@@ -1658,6 +1719,39 @@ st.html("""
     }
     .st-key-selected_games [class*="st-key-selected_game_row_"] button::after{content:"×";font-size:1.1rem}
     .st-key-selected_games button:not(:disabled):is(:hover,:focus-visible){color:#e4edf5;background:#223449}
+    /* Share the native pills label row with the reset action and retain its help icon. */
+    .st-key-active_filters[data-testid="stVerticalBlock"]{
+      display:grid;grid-template-columns:minmax(0,1fr);row-gap:5px
+    }
+    .st-key-active_filters > :is(.st-key-chips,.st-key-clear_filters){grid-area:1 / 1;min-width:0}
+    .st-key-active_filters > .st-key-clear_filters{width:auto;align-self:start;justify-self:end}
+    .st-key-active_filters .st-key-chips [data-testid="stWidgetLabel"]{
+      min-height:24px;margin:0 0 4px;padding-inline-end:6.5rem
+    }
+    .st-key-active_filters .st-key-chips [data-testid="stWidgetLabel"] p{
+      color:#cbd7e3!important;font-size:.83rem;font-weight:600
+    }
+    .st-key-active_filters .st-key-clear_filters button{
+      display:flex;align-items:center;min-height:24px;padding:0 4px;color:#a9c9e7
+    }
+    .st-key-active_filters .st-key-clear_filters button p{font-size:.8rem;color:inherit}
+    .st-key-active_filters [data-testid="stButtonGroup"] > [role="radiogroup"]{
+      flex-wrap:wrap;gap:4px 6px
+    }
+    .st-key-active_filters button[data-variant="pills"]{
+      height:auto;min-height:25px;min-width:24px;max-width:100%;padding:0 8px;
+      border-radius:999px;background:#223449;color:#e4edf5
+    }
+    .st-key-active_filters button[data-variant="pills"] p{
+      display:flex;align-items:center;gap:4px;font-size:.8rem;line-height:1.25;
+      color:inherit;white-space:normal;overflow-wrap:anywhere
+    }
+    .st-key-active_filters button[data-variant="pills"] [role="img"][aria-label="close icon"]{
+      flex:none;font-size:13px!important;line-height:1;color:#b9cadb
+    }
+    .st-key-active_filters button[data-variant="pills"]:is(:hover,:focus-visible){
+      border-color:#6484a2;background:#2a4057
+    }
     /* Share the slider's label row with the range pill so native help stays on the label. */
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range){
       display:grid;grid-template-columns:minmax(0,1fr);min-width:0
@@ -1669,29 +1763,46 @@ st.html("""
       width:auto;justify-self:end;align-self:start;pointer-events:none
     }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stWidgetLabel"]{
-      min-height:1.5rem;margin-bottom:0;padding-inline-end:var(--op-range-pill-space,4.6rem);
+      min-height:1.5rem;margin-bottom:.75rem;padding-inline-end:var(--op-range-pill-space,4.6rem);
       overflow-wrap:anywhere
     }
     .st-key-game_controls .st-key-f_price_range{--op-range-pill-space:4rem}
-    .st-key-game_controls .op-range-value{
+    :is(.st-key-game_controls,.st-key-dashboard_days) .op-range-value{
       display:block;margin-top:.1rem;padding:.15rem .45rem;border-radius:999px;
       background:#223449;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
     }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderTickBar"]{display:none}
+    .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderThumbValue"]{
+      top:auto;bottom:calc(100% + .3rem)
+    }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range)
       :not([data-dragging],[data-focus-visible]) > [data-testid="stSliderThumbValue"]{visibility:hidden}
-    .st-key-display_settings [data-testid="stButtonGroup"] button{
-      min-width:0;min-height:34px;padding-inline:.35rem;font-size:.85rem
+    :is(.st-key-game_controls,.st-key-display_settings) [data-testid="stWidgetLabel"] p,
+    .st-key-display_settings .op-axis legend{
+      font-size:.92rem!important;font-weight:600;line-height:1.3;color:#d2dce6!important
     }
-    .st-key-display_settings button[data-variant="segmented_control"]:not([data-selected]){
-      background:#172535;border-block-color:#273a4e;border-inline-end-color:#273a4e
+    .stApp:has([data-testid="stExpandSidebarButton"]) .block-container:has(.op-hero) .op-mast{
+      padding-inline-start:38px
     }
-    .st-key-display_settings button[data-variant="segmented_control"]:not([data-selected]):hover{
-      background:#203247;border-block-color:#3a5066;border-inline-end-color:#3a5066
+    .st-key-chart_toolbar[data-testid="stHorizontalBlock"]{
+      display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;
+      padding-block:0;margin-block:0
     }
-    .st-key-display_settings [data-testid="stButtonGroup"] button p{font-size:inherit}
+    .st-key-chart_toolbar > :last-child{grid-column:2}
+    .st-key-chart_toolbar .op-ab-hint{margin:0}
+    @media (width < 1650px) {
+      /* Leave room for Streamlit's fixed menu when the chart scrolls to the top. */
+      .st-key-chart_toolbar > :last-child{margin-inline-end:3rem}
+    }
+    @media (width <= 768px) {
+      .block-container:has(.op-hero){padding-inline:clamp(10px,2.5vw,24px)}
+    }
+    @media (width <= 360px) {
+      .block-container:has(.op-hero) .op-word{font-size:1.4rem;min-width:0;overflow-wrap:anywhere}
+    }
     </style>
     """)
+st.html(Path(__file__).with_name("dashboard_responsive.css"))
 
 st.markdown(
     '<div class="op-hero">How fast do players leave after launch?</div>',
@@ -1718,8 +1829,8 @@ def clear_filters() -> None:
 
 def remove_chip() -> None:
     """Clicking an active-filter chip resets that one filter."""
-    key = st.session_state.get("chip_keys", {}).get(st.session_state.get("chips"))
-    if key:
+    key = st.session_state.get("chips")
+    if key in DEFAULTS:
         st.session_state[key] = DEFAULTS[key]
     st.session_state["chips"] = None
 
@@ -1754,13 +1865,43 @@ compared with launch week (days 0–6).
 line is a 7-day average, which evens out weekends.
 """
 
-def select_game(options: list[int]) -> None:
+def select_game(appid: int) -> None:
     state = st.session_state
-    appid = state["game_search"]
     selected = state["games"]
-    if appid in options and appid not in selected and len(selected) < MAX_GAMES:
+    if appid not in selected and len(selected) < MAX_GAMES:
         state["games"] = [*selected, appid]
-    state["game_search"] = None
+        if len(state["games"]) == MAX_GAMES:
+            state["game_picker"] = False
+
+
+def game_capsule_styles(appids: list[int]) -> str:
+    """Give each native game button its official Steam CDN image."""
+    rules = []
+    for appid in appids:
+        filename = STEAM_CAPSULE_FILES.get(appid, "capsule_231x87.jpg")
+        url = f"{STEAM_CAPSULE_ROOT}/{appid}/{filename}"
+        rules.append(f'.st-key-game_results .st-key-add_game_{appid}{{--op-game-capsule:url("{url}")}}')
+    return "<style>" + "\n".join(rules) + "</style>"
+
+
+@st.fragment
+def game_picker_results(options: list[int], names: dict[int, str]) -> None:
+    query = st.text_input("Search games", key="game_query", type="search", live=True,
+                          placeholder="Search games…", label_visibility="collapsed",
+                          persist_state="session").strip().casefold()
+    matches = [appid for appid in options if query in names[appid].casefold()]
+    if not matches:
+        st.caption("No games match your search." if options else
+                   "No unselected games match the current filters.")
+        return
+
+    height = 8 * 42 if len(matches) > 8 else "content"
+    with st.container(key="game_results", height=height, border=False, gap=None, autoscroll=False):
+        for appid in matches:
+            if st.button(names[appid], key=f"add_game_{appid}", type="tertiary",
+                         width="stretch", wrap=False, on_click=select_game, args=(appid,)):
+                # Search reruns only this fragment. A pick also updates the dashboard.
+                st.rerun()
 
 
 def remove_game(appid: int) -> None:
@@ -1772,14 +1913,24 @@ def clear_games() -> None:
 
 
 # Retain selections from sessions that previously stored them in the multiselect.
-picked = [appid for appid in state.get("games", game_ids[:1]) if appid in names]
+picked = list(dict.fromkeys(appid for appid in state.get("games", game_ids[:1]) if appid in names))
+picked = picked[:MAX_GAMES]
 state["games"] = picked
+colors = assign_game_colors(picked, state.get("dashboard_game_colors", {}))
+state["dashboard_game_colors"] = colors
 
 # Filters narrow additions and plotted games. The list retains every selection.
 shown = game_ids
 if len(info):
     for key, default in DEFAULTS.items():
         state.setdefault(key, default)
+    # The selectboxes send their formatted labels. Keep the underlying choice
+    # when another filter changes the count shown beside that choice.
+    for key, options in (("f_genre", [ANY_GENRE, *all_genres]), ("f_mode", GAME_TYPES)):
+        value = state[key]
+        if isinstance(value, str) and value not in options:
+            value = value.rsplit(" (", 1)[0]
+        state[key] = value if value in options else DEFAULTS[key]
     args = filter_args(state["f_genre"], state["f_mode"], state["f_year"], state["f_price"],
                        year_span, price_span)
     changed = {"f_price": args["prices"] is not None, "f_year": args["years"] is not None,
@@ -1788,15 +1939,30 @@ if len(info):
         allowed = filter_games(sub, **args)
         shown = [appid for appid in game_ids if appid in allowed]
 
-ids = [appid for appid in game_ids if appid in picked and appid in shown]
-colors = {appid: game_color(appid) for appid in picked}
+visible = set(shown)
+ids = [appid for appid in picked if appid in visible]
+if not info.empty:
+    st.html(Path(__file__).with_name("explorer_toolbar.css"))
+
 with st.sidebar.container(key="game_controls", gap="small"):
     st.html('<h2 class="op-side-heading">Game Explorer</h2>')
     options = sorted((appid for appid in shown if appid not in picked),
                      key=lambda appid: names[appid].casefold())
-    st.selectbox("Search games", options, index=None, key="game_search", format_func=names.get,
-                 placeholder="Search games...", label_visibility="collapsed", filter_mode="contains",
-                 disabled=len(picked) >= MAX_GAMES or not options, on_change=select_game, args=(options,))
+    toolbar = (st.container(key="explorer_toolbar", horizontal=True, wrap=False, gap="xsmall",
+                            vertical_alignment="center") if not info.empty else nullcontext())
+    with toolbar:
+        picker = st.popover("Select games", key="game_picker", width="stretch", wrap=False,
+                            disabled=len(picked) >= MAX_GAMES, on_change="rerun")
+        if picker.open and len(picked) < MAX_GAMES:
+            if options:
+                st.html(game_capsule_styles(options))
+            with picker, st.container(key="game_picker_content", gap=None):
+                game_picker_results(options, names)
+        if not info.empty:
+            sidebar.explorer_filter_button(sum(changed.values()))
+
+    if not info.empty:
+        filter_slot = st.container(key="explorer_toolbar_panel", gap="xsmall")
 
     with st.container(key="selected_games", gap=None):
         with st.container(key="selected_games_header", gap=None):
@@ -1805,21 +1971,27 @@ with st.sidebar.container(key="game_controls", gap="small"):
                       disabled=not picked, on_click=clear_games)
         for appid in picked:
             name = escape(names[appid])
+            hidden = appid not in visible
+            description = "Hidden by the current filters"
+            tooltip = f"{name} · {description}" if hidden else name
+            title = (f'<div class="op-selected-game-title" title="{tooltip}" '
+                     f'style="--op-game-color:{colors[appid]}">{name}</div>')
+            if hidden:
+                title = (f'<div class="op-selected-game-hidden" title="{tooltip}">'
+                         f'{title}<span class="op-visibility-icon" role="img" aria-label="{description}">'
+                         'visibility_off</span></div>')
             with st.container(key=f"selected_game_row_{appid}", gap=None):
-                st.html(f'<div class="op-selected-game-title" title="{name}" '
-                        f'style="--op-game-color:{colors[appid]}">{name}</div>')
+                st.html(title)
                 st.button(f"Remove {names[appid]}", key=f"remove_game_{appid}", type="tertiary",
                           width="content", on_click=remove_game, args=(appid,))
-
-    if len(shown) < len(game_ids):
-        st.html(f'<p class="op-picksub">{len(shown)} of {len(game_ids)} match the filters</p>')
-    filtered_out = [appid for appid in picked if appid not in shown]
-    if filtered_out:
-        st.html(f'<p class="op-hidden">Not shown, outside the filters: '
-                f'{escape(", ".join(names[appid] for appid in filtered_out))}</p>')
+        hidden_count = len(picked) - len(ids)
+        if hidden_count:
+            st.html(f'<p class="op-selected-visibility" role="status">'
+                    f'{len(ids)} shown · {hidden_count} hidden by filters</p>')
 
     if len(info):
-        with st.expander("Game Filters", expanded=False):
+        with filter_slot, st.expander("Game Filters", expanded=False, key="game_filters",
+                                     on_change="rerun"):
             range_filter("Release year", year_span, key="f_year", changed=changed["f_year"])
             range_filter("Launch price", price_span, key="f_price", changed=changed["f_price"],
                          step=5, format="$%d", help="Price on Steam at release; $0 = free to play.")
@@ -1831,26 +2003,22 @@ with st.sidebar.container(key="game_controls", gap="small"):
                          format_func=lambda t: t if t == ANY_TYPE else f"{t} ({type_counts[t]})",
                          help="The game's main way to play, checked by the team. "
                               "Games that are both count in either.")
-            unreviewed = int((~sub["reviewed"]).sum())
-            if unreviewed:
-                st.caption(f"⚠️ Launch prices and game types are drafts: the team has "
-                           f"checked {len(sub) - unreviewed} of {len(sub)} games so far.")
+            sidebar.show_filter_warning(int(sub["reviewed"].sum()), len(sub))
 
-        chips = {}
-        if changed["f_genre"]:
-            chips[state["f_genre"]] = "f_genre"
-        if changed["f_mode"]:
-            chips[state["f_mode"]] = "f_mode"
-        if changed["f_price"]:
-            chips[f"${state['f_price'][0]}–${state['f_price'][1]}"] = "f_price"
-        if changed["f_year"]:
-            chips[f"{state['f_year'][0]}–{state['f_year'][1]}"] = "f_year"
-        if chips:
-            state["chip_keys"] = chips
-            st.pills("Active filters", list(chips), key="chips", on_change=remove_chip,
-                     format_func=lambda c: f"{c}  ✕", help="Click a filter to remove it.")
-            st.button("Clear all filters", key="clear_filters", on_click=clear_filters,
-                      width="stretch")
+        if any(changed.values()):
+            values = {
+                "f_genre": state["f_genre"], "f_mode": state["f_mode"],
+                "f_price": f"${state['f_price'][0]}–${state['f_price'][1]}",
+                "f_year": f"{state['f_year'][0]}–{state['f_year'][1]}",
+            }
+            with filter_slot, st.container(key="active_filters", gap=None):
+                st.pills("Active filters", [key for key in values if changed[key]], key="chips",
+                         on_change=remove_chip, help="Click a filter to remove it.",
+                         format_func=lambda key: f"{values[key]} :material/close:")
+                st.button("Reset filters", key="clear_filters", on_click=clear_filters,
+                          type="tertiary", width="content")
+                st.html(f'<p class="op-filter-match-count" role="status">'
+                        f'{len(shown)} of {len(game_ids)} games match</p>')
 
 
 # ---- Chart controls ----
@@ -1869,7 +2037,7 @@ with st.sidebar.container(key="display_settings", gap="small"):
                                  help="100% is the game's busiest day.")
     curve = st.segmented_control("Curve", [AVERAGE, DAILY_PEAK], required=True, key="curve", width="stretch",
                                  format_func=lambda series: "7-Day Average" if series == AVERAGE else "Daily Peak")
-    days = st.slider("Days to show", min_value=MIN_DAYS, max_value=MAX_DAYS, step=1, key="days")
+    days = sidebar.days_slider(MIN_DAYS, MAX_DAYS)
     if calendar_available:
         axis = st.segmented_control(
             "Time axis", [SINCE_RELEASE, CALENDAR], required=True, key="axis", width="stretch",
@@ -1887,32 +2055,25 @@ with st.sidebar.container(key="display_settings", gap="small"):
             </fieldset>
             """)
     if len(ids) > 1:
-        state.setdefault("layout", "One chart")
         layout = st.segmented_control(
             "Layout", ["One chart", "Side by side"], required=True, key="layout", width="stretch",
-            format_func=lambda value: "Combined Chart" if value == "One chart" else "Separate Charts")
+            default=None if "layout" in state else "One chart", persist_state="session",
+            format_func=lambda value: "Combined Chart" if value == "One chart" else "Separate Charts"
+        ) or "One chart"
+
+sidebar.show_about_data(MAX_DAYS)
 
 if not ids:
-    st.info("Your games are outside these filters. Change a filter, or click “Clear all filters”."
+    st.info("Your selected games are hidden by the current filters. Change a filter or click “Reset filters”."
             if picked else
             "Pick a game in the sidebar to start." if shown
-            else "No games match these filters. Remove one, or click “Clear all filters”.")
+            else "No games match the current filters. Remove a filter or click “Reset filters”.")
     st.stop()
 
-comparison_labels = (
-    # Two lines per name fit a full-height row; with many games, one shortened line.
-    {i: wrap(names[i], width=GAME_LABEL_WIDTH, placeholder="…",
-             max_lines=2 if len(ids) <= STRIP_FULL_ROWS else 1) for i in ids}
-    if len(ids) > 1 else None
-)
 if len(ids) == 1:
     st.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
 
 with st.container(border=True, key="chart_box"):
-    with st.container(key="chart_toolbar", horizontal=True, horizontal_alignment="right"):
-        with st.popover("Info", icon=":material/info:", type="tertiary",
-                        help="What do the stages mean?"):
-            st.markdown(DEFINITIONS)
     # A–B comparison (One chart only): none until the user drags across the chart;
     # then a table of days A and B above it, and the chart zooms to them.
     endpoints = None
@@ -1921,36 +2082,18 @@ with st.container(border=True, key="chart_box"):
         bounds = comparison_bounds(selected, axis, days)
         endpoints = comparison_range(axis, bounds)
         release_date = selected.loc[selected["day"].eq(0), "date"].min().date() if axis == CALENDAR else None
-        if endpoints is not None:
-            result = compare_activity(selected, ids, axis, endpoints, units, curve)
-            show_comparison(result, names, colors, endpoints, units, curve, release_date)
-        else:
-            st.html('<p class="op-ab-hint">Drag across the chart to compare two days.</p>')
 
-    # Keep the original chart minimums and account for the single-game toolbar.
-    strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
-    above = (CHART_TOP_ONE_GAME + 20 if len(ids) == 1
-             else CHART_TOP_SEVERAL + (strip_height(ids) if strip else 0))
+    with st.container(key="chart_toolbar", horizontal=True, wrap=False, gap="xsmall"):
+        if layout == "One chart" and endpoints is None:
+            st.html('<p class="op-ab-hint">Drag across the chart to compare two points in time.</p>')
+        with st.popover("Info", type="tertiary", help="What do the stages mean?"):
+            st.markdown(DEFINITIONS)
     if endpoints is not None:
-        above += 94 + 26 * len(ids)
-    elif layout == "One chart":
-        above += 24                                  # the "drag to compare" hint
-    least = ((CHART_MIN_HEIGHT if len(ids) <= STRIP_FULL_ROWS else CHART_MIN_HEIGHT_MANY)
-             if layout == "One chart" else PANEL_MIN_HEIGHT * math.ceil(len(ids) / 2))
-    height = f"max({least}px, calc(100vh - {above}px))"
-    st.html("<style>"
-            # Doubled class names override Streamlit's fixed 450px chart slot.
-            f".st-key-chart_box .st-key-trend.st-key-trend{{flex:0 0 {height}!important;"
-            f"height:{height}!important}}"
-            ".st-key-chart_box .st-key-trend .stFullScreenFrame.stFullScreenFrame,"
-            ".st-key-chart_box .st-key-trend .stPlotlyChart.stPlotlyChart,"
-            ".st-key-chart_box .st-key-trend .js-plotly-plot.js-plotly-plot,"
-            ".st-key-chart_box .st-key-trend .plot-container.plot-container,"
-            # The comparison chart sits in two unnamed wrappers inside the component;
-            # without a height they collapse and the chart stops at its 300px minimum.
-            ".st-key-chart_box .st-key-trend .stBidiComponent div:has(.op-comparison-plot)"
-            "{height:100%!important}</style>")
+        result = compare_activity(selected, ids, axis, endpoints, units, curve)
+        show_comparison(result, names, colors, endpoints, units, curve, release_date)
 
+    strip = len(ids) > 1 and layout == "One chart" and axis == SINCE_RELEASE
+    comparison_labels, left = dashboard_stage_labels(ids, names) if strip else (None, None)
     raw_peaks = load_peaks(PEAKS_PATH.stat().st_mtime_ns if PEAKS_PATH.is_file() else None)
     peaks = prepare_peaks(raw_peaks, data.loc[data["appid"].isin(ids)], REVIEWED)
     config = {"displayModeBar": False, "doubleClick": "reset", "responsive": True}
@@ -1959,12 +2102,17 @@ with st.container(border=True, key="chart_box"):
         st.session_state["focus"] = None      # the focused game was removed
     focus = st.session_state["focus"]
     if layout == "One chart":
-        left = strip_left_margin(ids, names, comparison_labels) if strip else None
         figure = trend_chart(data, ids, stages, colors, names, units, axis, days, left,
                              labels=comparison_labels, curve=curve,
                              # Stage text sits where the A–B day labels go when zoomed.
                              show_stage_labels=endpoints is None,
-                             focus=focus, clickable=several, peaks=peaks)
+                             focus=focus, clickable=several, peaks=peaks, dashboard=True)
+        if strip:
+            # Use matching fixed margins in the trend and Stage Bars.
+            shared_margin = dict(l=left, r=18, autoexpand=False)
+            figure.update_layout(margin=shared_margin)
+            if not figure.layout.annotations:
+                figure.update_layout(margin_t=8)
         if len(ids) == 1:
             # Reserve the same space for ticks and titles in both time-axis modes.
             figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
@@ -1994,6 +2142,12 @@ with st.container(border=True, key="chart_box"):
     # Override the shared chart styling here so Data Story keeps its own grid.
     figure.update_xaxes(showgrid=False)
     figure.update_yaxes(showgrid=True, gridcolor="rgba(143,152,160,.15)", gridwidth=.5)
+    if units == PCT:
+        # Values already use a 0–100 scale. Plotly ignores suffixes on array ticks.
+        for yaxis in figure.select_yaxes():
+            yaxis.update(ticksuffix="%", showticksuffix="all")
+            if yaxis.tickvals is not None:
+                yaxis.ticktext = [f"{value:g}%" for value in yaxis.tickvals]
     zoomed = endpoints is not None
     if layout == "One chart":
         if zoomed:
@@ -2001,20 +2155,57 @@ with st.container(border=True, key="chart_box"):
             zoom_comparison(figure, endpoints)
             label_comparison_zoom(figure, endpoints, release_date)
         figure.update_layout(dragmode="select", selectdirection="h")
-        render_comparison_chart(figure, config, height, zoomed,
+        narrow_trend = None
+        if strip:
+            compact_labels, compact_left = dashboard_stage_labels(ids, names, STAGE_COMPACT_MARGIN)
+            compact_layout = figure.layout.to_plotly_json()
+            compact_layout["margin"]["l"] = compact_left
+            narrow_trend = dict(layout=compact_layout, height=CHART_HEIGHT, max_width=STAGE_COMPACT_WIDTH)
+        elif not zoomed and figure.layout.annotations:
+            compact_layout = figure.layout.to_plotly_json()
+            for annotation in compact_layout["annotations"]:
+                if annotation["showarrow"]:
+                    continue
+                # Keep stage text within the plot when its day falls near an edge.
+                heading, _, detail = annotation["text"].partition("<br>")
+                settled = heading.startswith("<b>SETTLED")
+                right = settled or annotation["xanchor"] == "right"
+                annotation.update(xref="paper", x=int(right), xanchor="right" if right else "left",
+                                  align="right" if right else "left", xshift=-6 if right else 6,
+                                  text="<br>".join([heading, *wrap(detail, width=24)]))
+                if settled:
+                    annotation.update(y=.04, yanchor="bottom")
+            narrow_trend = dict(layout=compact_layout, height=CHART_HEIGHT, max_width=STAGE_COMPACT_WIDTH)
+        render_comparison_chart(figure, config, CHART_HEIGHT, zoomed, narrow=narrow_trend,
+                                fit_viewport=True,
                                 on_interval=partial(store_comparison_selection, axis, bounds),
                                 on_reset=partial(reset_comparison_zoom, axis),
                                 on_focus=focus_from_chart if several else None)
     else:
-        st.plotly_chart(figure, width="stretch", config=config, key="trend")
+        rows = math.ceil(len(ids) / 2)
+        height = f"max({PANEL_MIN_HEIGHT * rows}px, 50dvh)"
+        stacked = dict(layout=stacked_panel_layout(figure, len(ids)),
+                       height=f"{PANEL_MIN_HEIGHT * len(ids)}px", max_width=PANEL_STACK_WIDTH)
+        render_comparison_chart(figure, config, height, zoomed=False, narrow=stacked)
     if strip:
         strip_figure = stage_strip(data, ids, stages, names, colors, days, left,
                                    labels=comparison_labels, focus=focus)
-        strip_figure.update_layout(dragmode=False)   # bars are for clicking, not zooming
+        # Reserve room for the day ticks and title with automatic margins disabled.
+        strip_figure.update_layout(margin=dict(shared_margin, b=50), dragmode=False)
+        strip_figure.update_xaxes(fixedrange=True)
+        strip_figure.update_yaxes(fixedrange=True)
         if zoomed:
             dim_stage_markers(strip_figure, .12)
             strip_figure.update_xaxes(range=figure.layout.xaxis.range)
-        # Clicking a bar focuses its game too. Clicks select a point (no box or
-        # lasso, so dragging still zooms).
-        st.plotly_chart(strip_figure, width="stretch", height=strip_height(ids), config=config,
-                        key="strip", on_select=focus_from_strip, selection_mode="points")
+        # Like the line chart, dispatch a click with the game's AppID.
+        compact_layout = strip_figure.layout.to_plotly_json()
+        compact_layout["margin"]["l"] = compact_left
+        compact_layout["yaxis"]["ticktext"] = [
+            f"{'<br>'.join(map(escape, compact_labels[appid]))}  {SHAPE_ICON[stages[appid]['shape']]}"
+            for appid in reversed(ids)
+        ]
+        compact_strip = dict(layout=compact_layout, height=f"{strip_height(ids, compact_labels)}px",
+                             max_width=STAGE_COMPACT_WIDTH)
+        render_comparison_chart(strip_figure, config, f"{strip_height(ids, comparison_labels)}px",
+                                zoomed=False, key="strip", narrow=compact_strip,
+                                on_focus=partial(focus_from_chart, chart_key="strip"))

@@ -245,29 +245,75 @@ def test_dashboard_is_still_the_first_tab():
     at = AppTest.from_file(APP_FILE, default_timeout=180).run()
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
-    assert at.sidebar.selectbox(key="game_search")
+    assert any(node.proto.popover.label == "Select games" for node in at.sidebar.get("popover"))
     assert {group.key for group in at.button_group} == {"units", "axis", "curve"}
 
 
 def test_story_tab_shows_a_story_and_hides_the_dashboard():
     at = story_tab()
     assert_healthy(at)
+    assert [group.key for group in at.button_group] == ["story"]
     assert at.button_group(key="story").value == STORIES[0].id
     assert not at.sidebar.children
 
 
-def test_every_story_renders_as_prose():
+def test_every_story_renders_with_its_expected_writeups():
     at = story_tab()
+    assert [story.id for story in STORIES] == [
+        "singleplayer", "multiplayer_longevity", "peaks", "friendslop", "free",
+    ]
+    assert at.button_group(key="story").options == [
+        "Singleplayer Top 5",
+        "Multiplayer Longevity",
+        "Peaks + Falloffs",
+        "Friendslop",
+        "Free Games Falloff",
+    ]
     for story in STORIES:
         at.button_group(key="story").set_value(story.id).run()
         assert_healthy(at)
+        assert at.button_group(key="story").value == story.id
         text = page_text(at)
-        if story.kind == RANKING:                     # Stories 1, 2, 4, 5: prose
-            assert "What you're looking at" not in text and "Highlights" not in text
-            assert not re.search(r"^\s*[-*] ", text, re.M), "ranking writeups have no bullet lists"
-        elif story.kind == HISTORY:                   # Story 3: skimmable blocks
+        if story.kind == RANKING:
+            assert sections(at)
+            assert text.count("**What you're looking at:**") == len(sections(at))
+            assert text.count("**Highlights:**") == len(sections(at))
+        elif story.kind == HISTORY:
             assert text.count("**In short:**") == len(story.games) + 1
             assert text.count("**Key moments**") == len(story.games)
+
+
+def test_story_navigation_keeps_selection_on_rerun_and_tab_switch():
+    at = story_tab()
+    at.button_group(key="story").set_value("multiplayer_longevity").run()
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == "multiplayer_longevity"
+    assert any('class="op-name">What Makes Multiplayer Games Last?' in node.value for node in at.markdown)
+    at.query_params["view"] = "Interactive"
+    at.session_state["view"] = "Interactive"
+    at.run()
+    assert_healthy(at)
+    assert "story" not in {group.key for group in at.button_group}
+    at.query_params["view"] = "Data Story"
+    at.session_state["view"] = "Data Story"
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == "multiplayer_longevity"
+
+
+@pytest.mark.parametrize(("previous_id", "current_id", "title"), [
+    ("multiplayer", "multiplayer_longevity", "What Makes Multiplayer Games Last?"),
+    ("updates", "peaks", "Peaks and falloffs: five long stories"),
+])
+def test_old_story_selection_opens_its_replacement(previous_id, current_id, title):
+    at = AppTest.from_file(APP_FILE, default_timeout=120)
+    at.query_params["view"] = "Data Story"
+    at.session_state["story"] = previous_id
+    at.run()
+    assert_healthy(at)
+    assert at.button_group(key="story").value == current_id
+    assert any(f'class="op-name">{title}' in node.value for node in at.markdown)
 
 
 def sections(at: AppTest) -> list[str]:

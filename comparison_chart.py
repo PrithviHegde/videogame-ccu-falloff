@@ -6,6 +6,7 @@ import gzip
 import json
 
 from plotly.offline import get_plotlyjs
+from plotly.utils import PlotlyJSONEncoder
 import streamlit as st
 
 
@@ -36,21 +37,43 @@ const plotState = Symbol.for("data511.comparisonPlotState");
 export default function ({ parentElement, data, setTriggerValue }) {
     const graph = parentElement.querySelector(".op-comparison-plot");
     const view = graph[plotState] ??= {pending: plotly};
-    graph.style.height = data.height;
     view.emit = setTriggerValue;
     view.zoomed = data.zoomed;
     view.clickable = data.clickable;
-    const size = () => ({width: graph.clientWidth, height: graph.clientHeight});
-    view.pending = view.pending.then(async Plotly => {
-        if (!graph.isConnected) return Plotly;
-        view.dimensions = size();
-        const layout = {...data.figure.layout, ...view.dimensions, uirevision: false, selections: []};
+    view.data = data;
+    view.main = data.fit_viewport ? graph.closest('[data-testid="stMain"]') : null;
+    view.page = view.main && graph.closest('[data-testid="stMainBlockContainer"]');
+    const measure = () => {
+        const {height, narrow} = view.data;
+        const width = graph.clientWidth;
+        const compact = Boolean(narrow && width <= narrow.max_width);
+        graph.style.height = compact ? narrow.height : height;
+        if (view.page) {
+            // Include the real height of the title, KPI cards, comparison table,
+            // and Stage Bars in the budget. Scrolling does not affect these heights.
+            const outsidePlot = view.page.getBoundingClientRect().height - graph.getBoundingClientRect().height;
+            const available = Math.floor(view.main.clientHeight - outsidePlot);
+            graph.style.setProperty("--op-chart-available", `${available}px`);
+        }
+        return {compact, width: graph.clientWidth, height: graph.clientHeight};
+    };
+    measure();
+    const draw = async (Plotly, {compact, width, height}) => {
+        const {figure, narrow, config, interactive} = view.data;
+        view.dimensions = {compact, width, height};
+        const base = compact ? narrow.layout : figure.layout;
+        const layout = {...base, width, height};
+        if (interactive) Object.assign(layout, {uirevision: false, selections: []});
         view.updating = true;
         try {
-            await Plotly.react(graph, data.figure.data, layout, data.config);
+            await Plotly.react(graph, figure.data, layout, config);
         } finally {
             view.updating = false;
         }
+    };
+    view.pending = view.pending.then(async Plotly => {
+        if (!graph.isConnected) return Plotly;
+        await draw(Plotly, measure());
         if (!view.resize && graph.isConnected) {
             graph.on("plotly_selected", event => {
                 const box = event?.selections?.at(-1);
@@ -84,13 +107,25 @@ export default function ({ parentElement, data, setTriggerValue }) {
             graph.on("plotly_deselect", reset);
             graph.on("plotly_doubleclick", reset);
             view.resize = new ResizeObserver(() => {
-                const {width, height} = size();
-                if (width && height && (width !== view.dimensions.width || height !== view.dimensions.height)) {
-                    view.dimensions = {width, height};
-                    Plotly.relayout(graph, view.dimensions);
-                }
+                view.pending = view.pending.then(async Plotly => {
+                    if (!graph.isConnected) return Plotly;
+                    const {compact, width, height} = measure();
+                    if (width && height) {
+                        if (compact !== view.dimensions.compact) {
+                            await draw(Plotly, {compact, width, height});
+                        } else if (width !== view.dimensions.width || height !== view.dimensions.height) {
+                            view.dimensions = {compact, width, height};
+                            await Plotly.relayout(graph, {width, height});
+                        }
+                    }
+                    return Plotly;
+                });
             });
             view.resize.observe(graph);
+        }
+        if (graph.isConnected && view.page) {
+            view.resize.observe(view.page);
+            view.resize.observe(view.main);
         }
         return Plotly;
     });
@@ -104,10 +139,15 @@ export default function ({ parentElement, data, setTriggerValue }) {
 
 
 def render_comparison_chart(figure, config, height, zoomed, *, on_interval=None, on_reset=None,
-                            on_focus=None, key: str = "trend") -> None:
+                            on_focus=None, key: str = "trend", narrow=None, fit_viewport=False) -> None:
     """Draw `figure`. `height` is a CSS height. Callbacks: on_interval (a drag, in
     select mode), on_reset (a double-click while zoomed), on_focus (a click on a
-    line, a legend name or the background; only sent when on_focus is given)."""
+    line, a legend name or the background; only sent when on_focus is given).
+    `narrow` supplies a layout, height and maximum rendered width for compact charts.
+    `fit_viewport` exposes the available dashboard height to the chart's CSS."""
+    if narrow is not None:
+        # Calendar-axis shapes and annotations can contain datetime values.
+        narrow = json.loads(json.dumps(narrow, cls=PlotlyJSONEncoder))
     chart = st.components.v2.component(
         "player_activity_comparison", html='<div class="op-comparison-plot"></div>',
         js=chart_script(), isolate_styles=False,
@@ -115,7 +155,9 @@ def render_comparison_chart(figure, config, height, zoomed, *, on_interval=None,
     chart(
         key=key,
         data={"figure": json.loads(figure.to_json()), "config": config, "height": height,
-              "zoomed": zoomed, "clickable": on_focus is not None},
+              "zoomed": zoomed, "clickable": on_focus is not None,
+              "interactive": any(callback is not None for callback in (on_interval, on_reset, on_focus)),
+              "narrow": narrow, "fit_viewport": fit_viewport},
         on_interval_change=on_interval or (lambda: None),
         on_reset_change=on_reset or (lambda: None),
         on_focus_change=on_focus or (lambda: None),

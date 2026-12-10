@@ -35,6 +35,19 @@ def test_one_game_lines_are_not_clickable():
     assert not json.loads(at.get("bidi_component")[0].proto.json)["clickable"]
 
 
+def test_stage_bar_click_uses_the_same_focus_as_the_line_chart():
+    at = open_with([WUKONG, CYBERPUNK, ELDEN])
+    send_chart_event(at, "focus", CYBERPUNK, chart_index=1)
+    assert at.session_state["focus"] == CYBERPUNK
+    looks = averages(at)
+    assert looks["Cyberpunk 2077"][0] > looks["Elden Ring"][0]
+    assert looks["Black Myth: Wukong"][1] < 1
+
+    send_chart_event(at, "focus", CYBERPUNK)
+    assert at.session_state["focus"] is None
+    assert len(set(averages(at).values())) == 1
+
+
 def test_click_a_game_to_focus_it_and_click_again_or_elsewhere_to_undo():
     at = open_with([ELDEN, CYBERPUNK, WUKONG])
     everyone_equal = set(averages(at).values())

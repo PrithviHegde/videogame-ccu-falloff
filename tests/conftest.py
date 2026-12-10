@@ -20,7 +20,7 @@ def app():
     return app_module
 
 
-def send_chart_event(at, event: str, value) -> None:
+def send_chart_event(at, event: str, value, *, chart_index: int = 0) -> None:
     """Send an event from the line chart (the comparison component in
     comparison_chart.py), as the browser would: "interval" (a drag), "reset"
     (a double-click) or "focus" (a click on a line or the background).
@@ -30,7 +30,7 @@ def send_chart_event(at, event: str, value) -> None:
     """
     import json
 
-    chart = at.get("bidi_component")[0].proto
+    chart = at.get("bidi_component")[chart_index].proto
     widgets = at._tree.get_widget_states()
     widgets.widgets.add(id=f"$$STREAMLIT_INTERNAL_KEY_{chart.id}__events",
                         json_trigger_value=json.dumps([{"event": event, "value": value}]))
