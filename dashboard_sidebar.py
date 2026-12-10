@@ -1,5 +1,7 @@
 """Display controls and supporting information for the Interactive sidebar."""
 
+from pathlib import Path
+
 import streamlit as st
 
 
@@ -9,6 +11,15 @@ METHODOLOGY = (
     "The window starts on the Steam release date, or the next UTC day if launch-day "
     "coverage is missing or very low. Days without data stay blank."
 )
+
+
+def explorer_heading(selected_count: int) -> None:
+    if st.session_state.get("game_picker"):
+        st.session_state["game_picker_opened"] = True
+    onboarding = "" if st.session_state.get("game_picker_opened") else " data-guide-picker"
+    script = Path(__file__).with_name("dashboard_sidebar.js").read_text(encoding="utf-8")
+    st.html(f'<h2 class="op-side-heading"{onboarding} data-games="{selected_count}">Game Explorer</h2>'
+            f'<script>{script}</script>', unsafe_allow_javascript=True)
 
 
 def toggle_explorer_filters() -> None:
