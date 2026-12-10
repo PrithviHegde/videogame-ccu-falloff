@@ -276,8 +276,8 @@ def test_every_story_renders_with_its_expected_writeups():
         text = page_text(at)
         if story.kind == RANKING:
             assert sections(at)
-            assert text.count("**What you're looking at:**") == len(sections(at))
-            assert text.count("**Highlights:**") == len(sections(at))
+            assert "What you're looking at" not in text and "Highlights" not in text
+            assert not re.search(r"^\s*[-*] ", text, re.M), "ranking writeups have no bullet lists"
         elif story.kind == HISTORY:
             assert text.count("**In short:**") == len(story.games) + 1
             assert text.count("**Key moments**") == len(story.games)
