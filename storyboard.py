@@ -7,8 +7,9 @@ the helpers that need `lib` take it; the rest (flag layout, event
 preparation, text) are plain functions that can be tested alone.
 
 Writeups are built from the numbers so they stay right when the data or the game
-list changes. Story 3's deep dives have "In short", a "Key moments" line per ⚑
-flag on the chart, and "The trend" as short points (see narratives.py).
+list changes. The ranking stories write a few paragraphs of prose. Story 3's deep
+dives have "In short", a "Key moments" line per ⚑ flag on the chart, and "The
+trend" as short points (see narratives.py).
 """
 from __future__ import annotations
 
@@ -114,11 +115,6 @@ def prose(*paragraphs: str) -> str:
     return "\n\n".join(p.strip() for p in paragraphs if p and p.strip())
 
 
-def writeup(looking_at: str, highlights: list[str]) -> str:
-    bullets = "\n".join(f"- {h}" for h in highlights)
-    return f"**What you're looking at:** {looking_at}\n\n**Highlights:**\n\n{bullets}"
-
-
 def day_text(day: int) -> str:
     return "launch day" if day == 0 else f"day {day}"
 
@@ -128,7 +124,7 @@ def date_text(d: pd.Timestamp) -> str:
 
 
 def peak_line(game_name: str, p: Any, single_game: bool = False) -> str:
-    """One peak flag's bullet in a slide writeup."""
+    """One peak flag's line in a slide writeup."""
     who = f"⚑ {p.label}" if single_game else f"⚑ {game_name} — {p.label}"
     count = f" · {p.players:,.0f} players" if pd.notna(p.players) else ""
     head = f"**{who}** ({day_text(int(p.day))}, {date_text(p.peak_date)}{count})"
@@ -139,7 +135,7 @@ def peak_line(game_name: str, p: Any, single_game: bool = False) -> str:
 
 
 def peak_highlights(c: Ctx, appids: list[int] | None = None) -> list[str]:
-    """Writeup bullets for any annotated peaks visible on the slide."""
+    """One writeup paragraph per annotated peak visible on the slide."""
     if c.peaks is None or c.peaks.empty:
         return []
     shown = c.ids if appids is None else appids
@@ -177,8 +173,6 @@ def ranked_bars(c: Ctx, values: dict, texts: dict, axis_title: str, suffix: str 
     return fig
 
 
-# ----------------------------- ranking slides -----------------------------
-
 def launches(c: Ctx) -> Slide:
     lib = c.lib
     ranked = sorted(c.ids, key=lambda i: -c.stages[i]["peak"])
@@ -187,22 +181,19 @@ def launches(c: Ctx) -> Slide:
                           focus=c.focus, clickable=c.clickable)
     fig.update_layout(height=CHART_HEIGHT, meta=FOCUS_CHART if c.clickable else None)
     top = ranked[0]
-    points = [f"**{c.name(top)}** had the biggest crowd: {c.stages[top]['peak']:,.0f} players "
-              f"at once, on {day_text(c.stages[top]['peak_day'])}."]
+    first = (f"**{c.name(top)}** had the biggest crowd, with {c.stages[top]['peak']:,.0f} players "
+             f"at once on {day_text(c.stages[top]['peak_day'])}.")
     if len(ranked) > 1:
         small = ranked[-1]
-        ratio = c.stages[top]["peak"] / c.stages[small]["peak"]
-        points.append(f"That is {ratio:.1f}× the peak of **{c.name(small)}** "
-                      f"({c.peak_text(small)}), the smallest of the group.")
-    late = [f"**{c.name(i)}** (day {c.stages[i]['peak_day']})" for i in ranked
-            if c.stages[i]["peak_day"] >= lib.LAUNCH_WEEK]
-    points.append(f"{join_names(late)} didn't reach their busiest day until after launch week."
-                  if late else "Every game hit its busiest day within launch week (days 0–6).")
-    points += peak_highlights(c)
-    body = writeup(
-        "Each line is a game's 7-day average of its daily peak players (the most people playing "
-        "at the same time), from release day to day 180. Bigger launches sit higher.", points)
-    return Slide("How big were the launches?", [fig], body)
+        first += (f" That is {c.stages[top]['peak'] / c.stages[small]['peak']:.1f}× the peak of "
+                  f"**{c.name(small)}** ({c.peak_text(small)}), the smallest of the group.")
+    late = [f"**{c.name(i)}**" for i in ranked if c.stages[i]["peak_day"] >= lib.LAUNCH_WEEK]
+    second = (f"{join_names(late)} didn't reach {'its' if len(late) == 1 else 'their'} busiest day "
+              "until after launch week." if late
+              else "Every game hit its busiest day within launch week (days 0–6).")
+    third = ("The lines show each game's 7-day average of its daily peak players, so they sit a "
+             "little below the single-day peaks quoted above; the biggest launches sit highest.")
+    return Slide("How big were the launches?", [fig], prose(f"{first} {second}", third, *peak_highlights(c)))
 
 
 def same_scale(c: Ctx) -> Slide:
@@ -223,21 +214,24 @@ def same_scale(c: Ctx) -> Slide:
         strip.update_layout(meta=FOCUS_STRIP, dragmode=False)   # bars are for clicking
         figs.append(strip)
     falling = [i for i in c.ids if c.stages[i]["has_falloff"]]
-    points = []
+    best = max(c.ids, key=lambda i: c.stages[i]["end_vs_launch"])
+    first = ""
     if falling:
         worst = max(falling, key=lambda i: c.stages[i]["lost_pct"])
-        points.append(f"**{c.name(worst)}** fell hardest after its busiest point: "
-                      f"{lib.falloff_text(c.stages[worst])}.")
-    best = max(c.ids, key=lambda i: c.stages[i]["end_vs_launch"])
-    points.append(f"**{c.name(best)}** held on best: it ends at "
-                  f"{lib.vs_launch_text(c.stages[best]['end_vs_launch'])}.")
-    points += [f"**{c.name(i)}**: {lib.shape_summary(c.stages[i])}" for i in c.ids]
-    points += peak_highlights(c)
-    body = writeup(
-        "The same lines as % of each game's own busiest day, so big and small games share one "
-        "scale. The bars underneath mark each game's stages on the same days axis: growth ↗, "
-        "falloff ↘, then where it settles.", points)
-    return Slide("Same scale: how fast did players leave?", figs, body)
+        first = (f"Once every game is measured against its own busiest day, **{c.name(worst)}** "
+                 f"fell hardest ({lib.falloff_text(c.stages[worst])}), while **{c.name(best)}** held "
+                 f"on best, ending at {lib.vs_launch_text(c.stages[best]['end_vs_launch'])}.")
+    else:
+        first = (f"**{c.name(best)}** held on best, ending at "
+                 f"{lib.vs_launch_text(c.stages[best]['end_vs_launch'])}.")
+    second = ""
+    if len(falling) == len(c.ids) > 1:
+        lost, spans = [c.stages[i]["lost_pct"] for i in c.ids], [c.stages[i]["falloff_days"] for i in c.ids]
+        second = (f"All {len(c.ids)} lost at least {min(lost):.0f}% of their players before the curve "
+                  f"levelled off, which took between {min(spans)} and {max(spans)} days.")
+    third = ("The bars under the chart mark each game's stages on the same days axis: growth, "
+             "falloff, then the level it settles at." if several else "")
+    return Slide("Same scale: how fast did players leave?", figs, prose(f"{first} {second}", third, *peak_highlights(c)))
 
 
 def falloff(c: Ctx) -> Slide:
@@ -248,25 +242,22 @@ def falloff(c: Ctx) -> Slide:
     fig = ranked_bars(c, lost, texts, "Players lost from the busiest point to the leveling-off point",
                       ticks=list(range(0, 101, 20)))
     falling = [i for i in c.ids if c.stages[i]["has_falloff"]]
-    points = []
+    first = ""
     if len(falling) > 1:
         most, least = max(falling, key=lost.get), min(falling, key=lost.get)
-        points.append(f"The steepest falloff: **{c.name(most)}**, {texts[most]}.")
-        points.append(f"The gentlest: **{c.name(least)}**, {texts[least]}.")
         quick = min(falling, key=lambda i: c.stages[i]["falloff_days"])
-        points.append(f"**{c.name(quick)}** levelled off fastest, after "
-                      f"{c.stages[quick]['falloff_days']} days.")
+        first = (f"The steepest falloff belongs to **{c.name(most)}** ({texts[most]}) and the gentlest "
+                 f"to **{c.name(least)}** ({texts[least]}); **{c.name(quick)}** levelled off fastest, "
+                 f"after {c.stages[quick]['falloff_days']} days.")
     elif falling:
-        points.append(f"**{c.name(falling[0])}**: {texts[falling[0]]}.")
-    steady = [c.name(i) for i in c.ids if i not in falling]
-    if steady:
-        points.append(f"{join_names([f'**{n}**' for n in steady])} had no clear falloff: "
-                      f"under {lib.MIN_FALLOFF_PCT}% lost, or still growing.")
-    body = writeup(
-        "How much of the crowd each game lost between its busiest point and the day its decline "
-        "levels off (the bend where the curve stops falling fast). The label also gives how many "
-        "days that took.", points)
-    return Slide("How much did each game lose?", [fig], body)
+        first = f"**{c.name(falling[0])}** lost {texts[falling[0]][1:]}."
+    steady = [f"**{c.name(i)}**" for i in c.ids if i not in falling]
+    second = (f"{join_names(steady)} had no clear falloff: under {lib.MIN_FALLOFF_PCT}% lost, or "
+              "still growing." if steady else "")
+    third = ("Each bar is the share of players a game lost between its busiest point and the day its "
+             "decline levelled off, the bend where the curve stops falling fast; the label adds how "
+             "many days that took.")
+    return Slide("How much did each game lose?", [fig], prose(f"{first} {second}", third))
 
 
 def settled(c: Ctx) -> Slide:
@@ -277,17 +268,15 @@ def settled(c: Ctx) -> Slide:
     s0 = c.stages[c.ids[0]]
     fig = ranked_bars(c, pct, texts, "Players at the end vs. launch week", ref=100)
     best, worst = max(c.ids, key=pct.get), min(c.ids, key=pct.get)
-    points = [f"**{c.name(best)}** held on best, at {texts[best]}."]
+    first = f"**{c.name(best)}** held on best, settling at {texts[best]}."
     if worst != best:
-        points.append(f"**{c.name(worst)}** kept the least, at {texts[worst]}.")
+        first += f" **{c.name(worst)}** kept the least, at {texts[worst]}."
     above = [f"**{c.name(i)}**" for i in c.ids if pct[i] >= 100]
-    if above:
-        points.append(f"{join_names(above)} ended above launch-week levels.")
-    body = writeup(
-        f"Where each game ends up: the average daily peak over days {s0['tail_start']}–"
-        f"{s0['last_day']}, compared with launch week (days 0–6). The dashed line is 100%: "
-        "the same crowd as launch week.", points)
-    return Slide("Where did they settle?", [fig], body)
+    second = (f"{join_names(above)} ended above launch-week levels." if above else "")
+    third = (f"The bars compare each game's average daily peak over days {s0['tail_start']}–"
+             f"{s0['last_day']} with launch week (days 0–6). The dashed line marks 100%: the same "
+             "crowd as launch week.")
+    return Slide("Where did they settle?", [fig], prose(f"{first} {second}", third))
 
 
 def one_by_one(c: Ctx) -> Slide:
@@ -295,14 +284,13 @@ def one_by_one(c: Ctx) -> Slide:
     fig = lib.small_multiples(c.data, c.ids, c.stages, c.colors, c.names, lib.PLAYERS,
                               lib.SINCE_RELEASE, c.days, peaks=c.peaks)
     fig.update_layout(height=PANEL_ROW_HEIGHT * -(-len(c.ids) // 2))
-    points = [f"**{c.name(i)}**: peak {c.peak_text(i)} → settled ≈ "
-              f"{lib.compact(c.stages[i]['settled'])}" for i in c.ids]
-    points += peak_highlights(c)
-    body = writeup(
-        "Each game on its own scale, in real player counts, with its stages shaded: growth (blue), "
-        "falloff (red), settled (green). Note that the vertical scales differ from chart to chart.",
-        points)
-    return Slide("One game at a time", [fig], body)
+    runs = [f"**{c.name(i)}** went from a peak of {c.peak_text(i)} to a settled level of about "
+            f"{lib.compact(c.stages[i]['settled'])}" for i in c.ids]
+    first = "; ".join(runs) + "."
+    second = ("Each game is on its own vertical scale here, in real player counts, so compare the "
+              "shapes rather than the heights. Its stages are shaded: growth in blue, falloff in "
+              "red, settled in green.")
+    return Slide("One game at a time", [fig], prose(first, second, *peak_highlights(c)))
 
 
 def ranking_slides(c: Ctx) -> list[Callable[[], Slide]]:
