@@ -6,9 +6,10 @@ waiting for; once a game is in processed/launch_daily.parquet (see "Adding a
 game" in the README), it appears automatically. Order here = order on the charts.
 
 Story kinds:
-  RANKING  compares a handful of games: launch size, falloff, where they settle
-  EVENTS   marks updates, DLC and mod releases (data/story_events.csv) on each
-           game's curve and compares the 7 days before and after
+  RANKING  compares a handful of games over their first 180 days: launch size,
+           falloff, where they settle
+  HISTORY  one deep dive per game over its whole history (processed/history.parquet),
+           with the events from data/story_events.csv marked on its curve
   MONTHLY  explores long-term multiplayer activity using monthly SteamCharts data
   SOON     a placeholder page, until the story has a definition
 """
@@ -16,8 +17,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-RANKING, EVENTS, MONTHLY, SOON = "ranking", "events", "monthly", "soon"
-EVENT_TYPES = ["Update", "DLC", "Mods", "Season", "Event"]   # allowed in story_events.csv
+RANKING, HISTORY, MONTHLY, SOON = "ranking", "history", "monthly", "soon"
+# Allowed in story_events.csv. Minor patches and hotfixes are left out on purpose.
+EVENT_TYPES = ["Update", "DLC", "Edition", "Mods", "Sale", "Media", "Event"]
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,7 @@ class Story:
     intro: str
     kind: str
     games: dict[int, str] = field(default_factory=dict)
+    log_games: frozenset = frozenset()   # HISTORY: games whose chart opens on a log scale
 
 
 STORIES = [
@@ -54,21 +57,22 @@ STORIES = [
         kind=MONTHLY,
     ),
     Story(
-        id="updates",
+        id="peaks",
         label="Story 3 · Peaks + Falloffs",
-        title="Mods, updates and the player curve",
-        intro="Do updates, DLC and mod support bring players back? For each game, the events "
-              "from data/story_events.csv are marked on its first 180 days, with the "
-              "average players in the 7 days before and after.",
-        kind=EVENTS,
+        title="Peaks and falloffs: five long stories",
+        intro="Some games peak late, fall hard, or come back years after launch. Five games "
+              "whose player counts tell a story: Skyrim, Fallout 76, No Man's Sky, Five Nights "
+              "at Freddy's and Red Dead Online. ⚑ Flags mark the events behind the "
+              "bumps and drops.",
+        kind=HISTORY,
         games={
             72850: "The Elder Scrolls V: Skyrim",
-            377160: "Fallout 4",
-            1716740: "Starfield",
-            1091500: "Cyberpunk 2077",
-            1245620: "Elden Ring",
             1151340: "Fallout 76",
+            275850: "No Man's Sky",
+            319510: "Five Nights at Freddy's",
+            1404210: "Red Dead Online",
         },
+        log_games=frozenset({275850}),   # No Man's Sky falls from 212k to ~1k: only a log scale shows its steps
     ),
     Story(
         id="friendslop",

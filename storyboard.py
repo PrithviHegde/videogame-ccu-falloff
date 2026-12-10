@@ -1,10 +1,14 @@
-"""The Data Story tab: a scrollable series of pages for each story, with a
-writeup under every chart.
+"""The Data Story tab: each story is one scrolling article, with the writeup
+under every chart.
 
 `lib` is the app module (app.py). It's passed in, not imported, because app.py
 is the page script: importing it here would run the whole page again. Only
-the helpers that need `lib` take it; the rest (event windows, text) are plain
-functions that can be tested alone.
+the helpers that need `lib` take it; the rest (flag layout, event
+preparation, text) are plain functions that can be tested alone.
+
+Writeups are built from the numbers so they stay right when the data or the game
+list changes. Story 3's deep dives have "In short", a "Key moments" line per ⚑
+flag on the chart, and "The trend" as short points (see narratives.py).
 """
 from __future__ import annotations
 
@@ -12,25 +16,29 @@ from dataclasses import dataclass
 from html import escape
 from functools import partial
 from pathlib import Path
+from textwrap import wrap
 from typing import Any, Callable
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 import multiplayer_story
-from stories import EVENTS, MONTHLY, RANKING, SOON, STORIES, Story
+import narratives
+from stories import HISTORY, MONTHLY, RANKING, SOON, STORIES, Story
 
-EVENTS_PATH = Path(__file__).resolve().parent / "data" / "story_events.csv"
+ROOT = Path(__file__).resolve().parent
+EVENTS_PATH = ROOT / "data" / "story_events.csv"
+HISTORY_PATH = ROOT / "processed" / "history.parquet"
 STORY_NAV_LABELS = {
     "singleplayer": "Singleplayer Top 5",
     "multiplayer_longevity": "Multiplayer Longevity",
-    "updates": "Peaks + Falloffs",
+    "peaks": "Peaks + Falloffs",
     "friendslop": "Friendslop",
     "free": "Free Games Falloff",
 }
-EVENT_WINDOW = 7          # days compared before and after an event
-EVENT_MIN_DAYS = 4        # days with data needed on each side
+
 # Chart sizes for the article. A chart plus its heading should fit in one
 # laptop screen (~55-60% of it), so ~520 px tall (~2.5:1 at the article's
 # ~1,300 px width). Chart text is a step below the 16 px body text (85-90%),
@@ -39,15 +47,28 @@ CHART_HEIGHT = 520
 PANEL_ROW_HEIGHT = 280    # per row of small multiples
 STRIP_ROW = 40            # per game in the stage bars
 TICK_SIZE, TITLE_SIZE, TEXT_SIZE, NAME_SIZE = 14, 15, 14, 15
+HISTORY_HEIGHT = 520
 CHART_CONFIG = {"displayModeBar": False, "responsive": True}   # no toolbar, as on the dashboard
+# Event flags on a history chart look like the peak flags in the ranking stories: a
+# '⚑ Label' badge on a short pointer line from the curve. Badges that would
+# overlap are lifted to the next row.
+FLAG_ROW_PX = 26          # how much higher each row of flag badges sits
+FLAG_BASE_PX = 26         # pointer length for the lowest row
+CAPTION_CHAR_PX = 7.4     # rough width of one badge character (12 px bold)
+FLAG_PAD_PX = 14          # badge padding and border, both sides together
+PLOT_WIDTH_PX = 1100      # assumed width of the plot, to keep badges from overlapping
+CAPTION_EDGE = 0.08       # badges this close to a side of the plot grow inward
+LINEAR, LOG = "Linear", "Log"
 
 
 @dataclass
 class Slide:
     title: str
     figs: list[go.Figure]
-    body: str                 # the writeup, as markdown
-    content: Callable[[], None] | None = None
+    body: str                           # the writeup: paragraphs of markdown
+    notes: str = ""                     # small print under the writeup: events and sources
+    scale: tuple[str, str] | None = None   # (session key, default) for a linear/log switch
+    content: Callable[[], None] | None = None   # draws the section itself (Multiplayer Longevity)
 
 
 @dataclass
@@ -59,7 +80,6 @@ class Ctx:
     ids: list[int]
     colors: dict
     days: int
-    events: pd.DataFrame | None = None
     peaks: pd.DataFrame | None = None
     focus: int | None = None      # the game clicked into focus (as on the dashboard)
 
@@ -87,6 +107,11 @@ def join_names(items: list[str]) -> str:
     if len(items) <= 2:
         return " and ".join(items)
     return ", ".join(items[:-1]) + f", and {items[-1]}"
+
+
+def prose(*paragraphs: str) -> str:
+    """Paragraphs of markdown, with empty ones left out."""
+    return "\n\n".join(p.strip() for p in paragraphs if p and p.strip())
 
 
 def writeup(looking_at: str, highlights: list[str]) -> str:
@@ -127,51 +152,7 @@ def peak_highlights(c: Ctx, appids: list[int] | None = None) -> list[str]:
     return [peak_line(c.name(int(p.appid)), p, single_game=single) for p in sub.itertuples()]
 
 
-# ------------------------------ events ------------------------------
-
-def event_effect(players: pd.Series, day: int, window: int = EVENT_WINDOW,
-                 min_days: int = EVENT_MIN_DAYS) -> tuple[float, float, float] | None:
-    """Average daily peak in the `window` days before an event and from the event
-    day on, and the change in %. `players` is indexed by day. None if either side
-    has fewer than `min_days` days with data (e.g. an event in the first days)."""
-    before = players.loc[max(day - window, 0):day - 1].dropna()
-    after = players.loc[day:day + window - 1].dropna()
-    if len(before) < min_days or len(after) < min_days or before.mean() <= 0:
-        return None
-    b, a = float(before.mean()), float(after.mean())
-    return b, a, 100 * (a / b - 1)
-
-
-def prepare_events(raw: pd.DataFrame, data: pd.DataFrame, reviewed: set[str]) -> pd.DataFrame:
-    """Events that fall inside a game's data window, with their day number and
-    the before/after player averages (NaN where the window is too short)."""
-    cols = ["appid", "date", "type", "title", "source", "notes"]
-    if raw.empty or not set(cols) <= set(raw.columns):
-        return pd.DataFrame(columns=cols + ["day", "before", "after", "change_pct", "reviewed"])
-    ev = raw.copy()
-    ev["date"] = pd.to_datetime(ev["date"], errors="coerce")
-    start = data.loc[data["day"].eq(0)].set_index("appid")["date"]
-    ev = ev[ev["date"].notna() & ev["appid"].isin(start.index)].copy()
-    ev["day"] = (ev["date"] - ev["appid"].map(start)).dt.days
-    ev = ev[ev["day"].between(0, int(data["day"].max()))].copy()
-    good = ev["Looks Good?"] if "Looks Good?" in ev else pd.Series("", index=ev.index)
-    ev["reviewed"] = good.map(lambda v: str(v).strip().casefold() in reviewed)
-    players = {a: g.set_index("day")["players"] for a, g in data.groupby("appid")}
-    effects = [event_effect(players[a], int(d)) for a, d in zip(ev["appid"], ev["day"])]
-    for i, col in enumerate(["before", "after", "change_pct"]):
-        ev[col] = [e[i] if e else float("nan") for e in effects]
-    return ev.sort_values(["appid", "date"]).reset_index(drop=True)
-
-
-@st.cache_data(show_spinner=False)
-def load_events(mtime: int | None) -> pd.DataFrame:
-    """data/story_events.csv; empty if the file is missing."""
-    if mtime is None:
-        return pd.DataFrame()
-    return pd.read_csv(EVENTS_PATH)
-
-
-# ------------------------------ charts ------------------------------
+# ----------------------------- ranking slides -----------------------------
 
 def ranked_bars(c: Ctx, values: dict, texts: dict, axis_title: str, suffix: str = "%",
                 ref: float | None = None, ticks: list[int] | None = None) -> go.Figure:
@@ -329,87 +310,246 @@ def ranking_slides(c: Ctx) -> list[Callable[[], Slide]]:
             lambda: settled(c), lambda: one_by_one(c)]
 
 
-# ----------------------------- event slides -----------------------------
+# ------------------------------ history slides ------------------------------
 
-def event_note(notes: Any) -> str:
-    """The team's note on an event, without the 'DRAFT' marker; '' if nothing is left."""
-    text = "" if pd.isna(notes) else str(notes).strip()
-    if text.upper().startswith("DRAFT"):
-        text = text[5:].lstrip(":; ").strip()
-    return f" *{text}*" if text else ""
+@dataclass
+class HCtx:
+    lib: Any
+    history: pd.DataFrame
+    ids: list[int]
+    names: dict
+    colors: dict
+    events: pd.DataFrame
+    log_games: frozenset
 
-
-def event_line(n: int, e: Any) -> str:
-    """One event's bullet in the writeup, numbered like its marker on the chart."""
-    head = f"**{n}. {e.title}** ({e.type}, {day_text(e.day)}, {date_text(e.date)})"
-    link = f" [source]({e.source})" if str(e.source).startswith("http") else ""
-    note = event_note(e.notes)
-    if pd.isna(e.change_pct):
-        return f"{head}: too close to the edge of the data to compare.{link}{note}"
-    return (f"{head}: average daily peak went from {e.before:,.0f} in the {EVENT_WINDOW} days "
-            f"before to {e.after:,.0f} in the {EVENT_WINDOW} days from the event "
-            f"({e.change_pct:+.0f}%).{link}{note}")
+    def series(self, appid: int) -> pd.DataFrame:
+        return self.history[self.history["appid"].eq(appid)].sort_values("date")
 
 
-def game_events(c: Ctx, appid: int) -> Slide:
+def caption_anchor(fraction: float) -> str:
+    """Captions near an edge of the plot grow inward so they aren't cut off."""
+    return "left" if fraction < CAPTION_EDGE else "right" if fraction > 1 - CAPTION_EDGE else "center"
+
+
+def caption_rows(fractions: list[float], captions: list[str], width_px: float = PLOT_WIDTH_PX,
+                 char_px: float = CAPTION_CHAR_PX, gap_px: float = 10, pad_px: float = 0) -> list[int]:
+    """The row (0 = lowest) each caption goes on so that none overlaps another.
+
+    `fractions` are the events' positions across the plot (0 to 1), in date order.
+    A caption goes on the lowest row where it clears the last caption already there.
+    """
+    ends: list[float] = []          # right edge (px) of the last caption on each row
+    rows = []
+    for fraction, caption in zip(fractions, captions):
+        width, x = len(caption) * char_px + pad_px, fraction * width_px
+        anchor = caption_anchor(fraction)
+        start = x if anchor == "left" else x - width if anchor == "right" else x - width / 2
+        for row, end in enumerate(ends):
+            if start >= end + gap_px:
+                break
+        else:
+            row = len(ends)
+            ends.append(float("-inf"))
+        ends[row] = start + width
+        rows.append(row)
+    return rows
+
+
+def prepare_events(raw: pd.DataFrame, history: pd.DataFrame, reviewed: set[str]) -> pd.DataFrame:
+    """Events that fall inside each game's data, with a `reviewed` flag and `y`, the
+    game's peak in the month (or day) of the event."""
+    cols = ["appid", "date", "type", "title", "caption", "source", "notes"]
+    empty = pd.DataFrame(columns=cols + ["reason", "reviewed", "y"])
+    if raw.empty or not set(cols) <= set(raw.columns) or history.empty:
+        return empty
+    ev = raw.copy()
+    ev["reason"] = ev["reason"].fillna("").astype(str) if "reason" in ev else ""
+    ev["date"] = pd.to_datetime(ev["date"], errors="coerce")
+    ev = ev[ev["date"].notna() & ev["appid"].isin(history["appid"])].copy()
+    bounds = history.groupby("appid")["date"].agg(["min", "max"])
+    month_end = bounds["max"] + pd.offsets.MonthEnd(0)
+    keep = [bounds.loc[a, "min"] <= d <= month_end[a] for a, d in zip(ev["appid"], ev["date"])]
+    ev = ev[keep].copy()
+    good = ev["Looks Good?"] if "Looks Good?" in ev else pd.Series("", index=ev.index)
+    ev["reviewed"] = good.map(lambda v: str(v).strip().casefold() in reviewed)
+    by_game = {a: g.set_index("date")["players"].sort_index() for a, g in history.groupby("appid")}
+    ev["y"] = [by_game[a].asof(d) for a, d in zip(ev["appid"], ev["date"])]
+    return ev.sort_values(["appid", "date"]).reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False)
+def load_events(mtime: int | None) -> pd.DataFrame:
+    """data/story_events.csv; empty if the file is missing."""
+    return pd.read_csv(EVENTS_PATH) if mtime is not None else pd.DataFrame()
+
+
+@st.cache_data(show_spinner=False)
+def load_history(mtime: int | None) -> pd.DataFrame:
+    """processed/history.parquet; empty if the file is missing."""
+    return pd.read_parquet(HISTORY_PATH) if mtime is not None else pd.DataFrame()
+
+
+def flag_point(s: pd.DataFrame, r: narratives.Run, when: pd.Timestamp, monthly: bool,
+               log: bool) -> tuple[pd.Timestamp, float]:
+    """Where an event's flag sits. Monthly charts: on the point of the month whose
+    peak the writeup quotes (narratives.event_month), so chart and text agree.
+    Daily charts: on the line at the event's date."""
+    measured = narratives.event_month(r, when) if monthly else None
+    if measured:
+        return measured
+    return pd.Timestamp(when), curve_height(s, when, log)
+
+
+def curve_height(s: pd.DataFrame, when: pd.Timestamp, log: bool) -> float:
+    """Where the drawn line passes at `when` (between two points, the straight
+    segment Plotly draws: straight in log space on a log axis)."""
+    x = s["date"].astype("int64").to_numpy()
+    y = s["players"].to_numpy(dtype=float)
+    t = pd.Timestamp(when).value
+    if log:
+        return float(10 ** np.interp(t, x, np.log10(y)))
+    return float(np.interp(t, x, y))
+
+
+def flag_tip(name: str, e: Any, r: narratives.Run, width: int) -> str:
+    """The hover box of an event flag, in the peak flags' format (reason wrapped at `width`)."""
+    head = f"<b>{escape(name)} · ⚑ {escape(e.caption)}</b>"
+    m0 = e.date.to_period("M").to_timestamp()
+    peak = r.get(f"{m0:%Y-%m}")
+    stats = f"{date_text(e.date)} · {e.type}" + (f" · {peak:,.0f} peak players that month" if peak else "")
+    lines = [head, stats] + [escape(t) for t in wrap(e.reason or e.title, width=width)]
+    return "<br>".join(lines)
+
+
+def history_figure(c: HCtx, appid: int, log: bool) -> go.Figure:
+    """One game's whole history with its events marked as flags, the same way
+    Stories 1 and 2 mark their peaks: a dot on the curve, a pointer line and a
+    '⚑ Label' badge, with the details in the hover box."""
     lib = c.lib
-    ev = c.events[c.events["appid"].eq(appid)]
-    fig = lib.trend_chart(c.data, [appid], c.stages, c.colors, c.names, lib.PLAYERS,
-                          lib.SINCE_RELEASE, c.days, peaks=c.peaks)
-    fig.update_layout(height=CHART_HEIGHT, margin=dict(l=10, r=10, t=34, b=6))
-    for n, e in enumerate(ev.itertuples(), 1):
-        fig.add_shape(type="line", x0=e.day, x1=e.day, y0=0, y1=1, yref="paper",
-                      line=dict(color=lib.INK, width=1.3, dash="dot"))
-        fig.add_annotation(x=e.day, y=1, yref="paper", yanchor="bottom", showarrow=False,
-                           text=f"<b>{n}</b>", font=dict(size=13, color=lib.INK),
-                           hovertext=f"{e.title} ({date_text(e.date)})")
-    points = [event_line(n, e) for n, e in enumerate(ev.itertuples(), 1)]
-    points += peak_highlights(c, [appid])
-    points.append("Sales, weekends and news move player counts too, so this shows what happened "
-                  "around each event, not proof that it caused the change.")
-    body = writeup(
-        f"**{c.name(appid)}**'s 7-day average of daily peak players over its first 180 days. "
-        "Numbered dotted lines mark the events listed below.", points)
-    return Slide(f"{c.name(appid)}: updates, DLC and mods", [fig], body)
+    s, ev = c.series(appid), c.events[c.events["appid"].eq(appid)]
+    monthly = s["granularity"].iloc[0] == "monthly"
+    name, color = c.names[appid], c.colors[appid]
+    span = max((s["date"].max() - s["date"].min()).days, 1)
+    pad = pd.to_timedelta(span * 0.02, unit="D")
+    x0, x1 = s["date"].min() - pad, s["date"].max() + pad
+    period = "month" if monthly else "day"
 
-
-def all_events(c: Ctx) -> Slide:
-    lib = c.lib
-    ev = c.events.dropna(subset=["change_pct"]).reset_index(drop=True)
-    labels = {i: f"{c.name(a)}: {t}" for i, (a, t) in enumerate(zip(ev["appid"], ev["title"]))}
-    values = dict(ev["change_pct"].items())
-    texts = {i: f"{v:+.0f}%" for i, v in values.items()}
-    order = sorted(values, key=values.get)           # Plotly draws the first bar at the bottom
-    fig = go.Figure(go.Bar(
-        x=[values[i] for i in order], y=[labels[i] for i in order], orientation="h",
-        marker=dict(color=[c.colors[ev["appid"][i]] for i in order]),
-        text=[texts[i] for i in order], textposition="outside",
-        cliponaxis=False, hovertemplate="<b>%{y}</b><br>%{text}<extra></extra>", width=.6,
+    hover = [f"<b>{escape(name)}</b><br>{d:%B %Y}<br>Peak that {period}: {p:,.0f} players at once"
+             if monthly else f"<b>{escape(name)}</b><br>{date_text(d)}<br>Peak that day: {p:,.0f} players"
+             for d, p in zip(s["date"], s["players"])]
+    fig = go.Figure(go.Scatter(
+        x=s["date"], y=s["players"], mode="lines+markers" if monthly else "lines", name=name,
+        line=dict(color=color, width=2.6), marker=dict(size=4, color=color),
+        text=hover, hovertemplate="%{text}<extra></extra>", showlegend=False,
     ))
-    lib.base_layout(fig, max(300, 46 * len(ev) + 90))
-    fig.update_layout(margin=dict(l=10, r=40, t=12, b=6))
-    fig.update_xaxes(title=f"Change in average daily peak, {EVENT_WINDOW} days before vs. after",
-                     ticksuffix="%", gridcolor=lib.GRID, zerolinecolor=lib.INK,
+
+    run = narratives.Run(s)
+    fill, stroke = lib.desaturate_flag_colors(color)
+    points = [flag_point(s, run, d, monthly, log) for d in ev["date"]]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    fractions = [((x - x0) / (x1 - x0)) for x in xs]
+    rows = caption_rows(fractions, [f"⚑ {t}" for t in ev["caption"]], pad_px=FLAG_PAD_PX, gap_px=8)
+    tips = [flag_tip(name, e, run, lib.FLAG_REASON_WIDTH) for e in ev.itertuples()]
+    if len(ev):
+        fig.add_trace(go.Scatter(
+            x=xs, y=ys, mode="markers", showlegend=False, text=tips,
+            hovertemplate="%{text}<extra></extra>",
+            marker=dict(size=7, color=stroke, line=dict(width=1.5, color=lib.HEADING))))
+    for e, x, y, row, frac, tip in zip(ev.itertuples(), xs, ys, rows, fractions, tips):
+        fig.add_annotation(                     # on a log axis, annotations take log10(y)
+            x=x, y=np.log10(y) if log else y, xref="x", yref="y",
+            text=f"<b>⚑ {escape(e.caption)}</b>",
+            showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor=stroke,
+            ax=0, ay=-(FLAG_BASE_PX + FLAG_ROW_PX * row), xanchor=caption_anchor(frac), yanchor="bottom",
+            bgcolor=lib.tint(fill, .62), bordercolor=stroke, borderwidth=1.5, borderpad=4,
+            font=dict(size=12, color=lib.HEADING, family=lib.FONT), hovertext=tip,
+            hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
+                            font=dict(color="#1b2838", family=lib.FONT, size=13)))
+
+    # Headroom so the highest badges stay inside the chart: the tallest flag needs
+    # its pointer plus a badge (~24 px) above the top of the curve.
+    margin_t, margin_b = 12, 56
+    plot_h = HISTORY_HEIGHT - margin_t - margin_b
+    need = (FLAG_BASE_PX + FLAG_ROW_PX * max(rows, default=0) + 30) if len(ev) else 12
+    room = min(need / plot_h, 0.6)
+    top, bottom = float(s["players"].max()), float(s["players"].min())
+    if log:
+        lo, hi = np.log10(bottom) - 0.05, np.log10(top)
+        y_range = [lo, hi + (hi - lo) * room / (1 - room)]
+    else:
+        y_range = [0, top / (1 - room)]
+
+    lib.base_layout(fig, HISTORY_HEIGHT)
+    fig.update_layout(margin=dict(l=10, r=14, t=margin_t, b=margin_b))
+    fig.update_xaxes(range=[x0, x1], showline=True, linecolor=lib.GRID, gridcolor=lib.GRID,
+                     zeroline=False, tickfont=dict(color=lib.MUTED))
+    fig.update_yaxes(title=f"Peak players at once, per {period}", gridcolor=lib.GRID, zeroline=False,
+                     tickfont=dict(color=lib.MUTED), type="log" if log else "linear", range=y_range)
+    return fig
+
+
+def source_notes(monthly: bool, extra: list[tuple[str, str]]) -> str:
+    unit = ("Each point is the most players online at once during that "
+            f"{'month' if monthly else 'day'}, from {'SteamCharts' if monthly else 'SteamDB'}. "
+            "Hover a ⚑ flag for details.")
+    cited = " · ".join(f"[{label}]({url})" for label, url in extra)
+    return prose(unit, f"Also cited: {cited}." if cited else "")
+
+
+def writeup_markdown(w: narratives.Writeup, moments: list[str]) -> str:
+    """'In short', the key moments and the trend, as short labelled blocks."""
+    parts = [f"**In short:** {w.summary}"]
+    if moments:
+        parts.append("**Key moments**\n\n" + "\n".join(f"- {m}" for m in moments))
+    if w.trend:
+        parts.append(f"**{w.trend_label}**\n\n" + "\n".join(f"- {t}" for t in w.trend))
+    return "\n\n".join(parts)
+
+
+def game_history(c: HCtx, appid: int) -> Slide:
+    s = c.series(appid)
+    name = c.names[appid]
+    key = f"scale_{appid}"
+    default = LOG if appid in c.log_games else LINEAR
+    log = st.session_state.get(key, default) == LOG
+    ev = c.events[c.events["appid"].eq(appid)]
+    run = narratives.Run(s)
+    moments = [narratives.moment(run, e) for e in ev.itertuples()]
+    body = writeup_markdown(narratives.write(appid, name, run), moments)
+    notes = source_notes(s["granularity"].iloc[0] == "monthly", narratives.SOURCES.get(appid, []))
+    return Slide(narratives.TITLES.get(appid, name), [history_figure(c, appid, log)], body, notes,
+                 scale=(key, default))
+
+
+def compare_games(c: HCtx) -> Slide:
+    lib = c.lib
+    runs = {c.names[a]: narratives.Run(c.series(a)) for a in c.ids}
+    fig = go.Figure()
+    for a in c.ids:
+        run = narratives.Run(c.series(a))
+        m = run.monthly
+        years = [(d - m.index[0]).days / 365.25 for d in m.index]
+        share = 100 * m / m.max()
+        fig.add_trace(go.Scatter(
+            x=years, y=share, mode="lines", name=c.names[a], line=dict(color=c.colors[a], width=2.6),
+            text=[f"<b>{escape(c.names[a])}</b><br>{d:%B %Y}<br>{v:.0f}% of its best month"
+                  for d, v in zip(m.index, share)], hovertemplate="%{text}<extra></extra>"))
+    lib.base_layout(fig, CHART_HEIGHT)
+    fig.update_layout(margin=dict(l=10, r=14, t=12, b=6))
+    fig.update_xaxes(title="Years since the game's chart begins", gridcolor=lib.GRID, zeroline=False,
                      tickfont=dict(color=lib.MUTED))
-    fig.update_yaxes(showgrid=False, automargin=True, tickfont=dict(color=lib.INK, size=12))
-    up = int((ev["change_pct"] > 0).sum())
-    top, bottom = ev["change_pct"].idxmax(), ev["change_pct"].idxmin()
-    points = [f"Players were up after {up} of {len(ev)} events."]
-    points.append(f"The biggest rise: **{labels[top]}** ({texts[top]}).")
-    if bottom != top:
-        points.append(f"The biggest drop: **{labels[bottom]}** ({texts[bottom]}).")
-    body = writeup(
-        f"Every event on the previous pages in one chart: the change in each game's average daily "
-        f"peak from the {EVENT_WINDOW} days before an event to the {EVENT_WINDOW} days from it on.",
-        points)
-    return Slide("All events compared", [fig], body)
+    fig.update_yaxes(title="Share of the game's best month", ticksuffix="%", range=[0, 105],
+                     gridcolor=lib.GRID, zeroline=False, tickfont=dict(color=lib.MUTED))
+    notes = ("Each line starts at the game's first month on its chart: Skyrim's data begins in July "
+             "2012, eight months after release, and Red Dead Online's with its standalone launch.")
+    return Slide("Side by side: against each game's best month", [fig],
+                 writeup_markdown(narratives.compare(runs), []), notes)
 
 
-def event_slides(c: Ctx) -> list[Callable[[], Slide]]:
-    with_events = [a for a in c.ids if c.events["appid"].eq(a).any()]
-    slides = [lambda a=a: game_events(c, a) for a in with_events]
-    if c.events["change_pct"].notna().any():
-        slides.append(lambda: all_events(c))
+def history_slides(c: HCtx) -> list[Callable[[], Slide]]:
+    slides = [lambda a=a: game_history(c, a) for a in c.ids]
+    if len(c.ids) > 1:
+        slides.append(lambda: compare_games(c))
     return slides
 
 
@@ -457,19 +597,26 @@ def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = N
             if slide.content is not None:
                 slide.content()
                 continue
+            if slide.scale:
+                st.segmented_control("Scale", [LINEAR, LOG], default=slide.scale[1], required=True,
+                                     key=slide.scale[0], help="Log spaces the heights by ratio, so a "
+                                     "climb from 1,000 to 10,000 looks as big as 10,000 to 100,000.")
             for k, fig in enumerate(slide.figs):
                 show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")
             with st.container(border=True):
                 st.markdown(slide.body)
+                if slide.notes:
+                    st.caption(slide.notes)
 
 
 def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
-    """The whole tab. `names` and `stages` are keyed by AppID for every game in `data`."""
+    """The whole tab. `data`, `names` and `stages` cover the 180-day launch data for every game."""
     by_id = {s.id: s for s in STORIES}
-    # Sessions that still point to the retired story should open its replacement.
-    if st.session_state.get("story") == "multiplayer":
-        st.session_state["story"] = "multiplayer_longevity"
-    st.html(Path(__file__).with_name("story_navigation.css"))
+    # Preserve the selected slot for sessions with one of the superseded IDs.
+    replacement = {"multiplayer": "multiplayer_longevity", "updates": "peaks"}.get(st.session_state.get("story"))
+    if replacement:
+        st.session_state["story"] = replacement
+    st.html(ROOT / "story_navigation.css")
     with st.container(key="story_nav", gap=None):
         picked = st.segmented_control(
             "Story", list(by_id), default=STORIES[0].id, required=True, key="story",
@@ -499,36 +646,34 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
                 "(and a kind) when the team has decided what it covers.")
         return
 
-    ids = [a for a in story.games if a in names]
-    missing = [n for a, n in story.games.items() if a not in names]
+    if story.kind == HISTORY:
+        history = load_history(HISTORY_PATH.stat().st_mtime_ns if HISTORY_PATH.is_file() else None)
+        have = set(history["appid"]) if len(history) else set()
+        how = ("Add their SteamDB exports or SteamCharts rows and run build_history_data.py "
+               "(see “Deep-dive data” in the README).")
+    else:
+        have, how = set(names), "Add their SteamDB exports and rebuild (see “Adding a game” in the README)."
+    ids = [a for a in story.games if a in have]
+    missing = [n for a, n in story.games.items() if a not in have]
     if missing:
-        st.warning(f"Waiting for player data on {join_names(missing)}. Add their SteamDB exports "
-                   "and rebuild (see “Adding a game” in the README).", icon=":material/hourglass_top:")
+        st.warning(f"Waiting for player data on {join_names(missing)}. {how}",
+                   icon=":material/hourglass_top:")
     if not ids:
         return
 
     colors = {a: lib.PALETTE[i % len(lib.PALETTE)] for i, a in enumerate(story.games)}
-    raw_peaks = lib.load_peaks(lib.PEAKS_PATH.stat().st_mtime_ns if lib.PEAKS_PATH.is_file() else None)
-    peaks = lib.prepare_peaks(raw_peaks, data[data["appid"].isin(ids)], lib.REVIEWED)
-    focus_key = f"focus_{story.id}"
-    if st.session_state.get(focus_key) not in ids:
-        st.session_state[focus_key] = None
-    c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1, peaks=peaks,
-            focus=st.session_state[focus_key])
     if story.kind == RANKING:
+        raw_peaks = lib.load_peaks(lib.PEAKS_PATH.stat().st_mtime_ns if lib.PEAKS_PATH.is_file() else None)
+        peaks = lib.prepare_peaks(raw_peaks, data[data["appid"].isin(ids)], lib.REVIEWED)
+        focus_key = f"focus_{story.id}"
+        if st.session_state.get(focus_key) not in ids:
+            st.session_state[focus_key] = None
+        c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1, peaks=peaks,
+                focus=st.session_state[focus_key])
         builders = ranking_slides(c)
     else:
         raw = load_events(EVENTS_PATH.stat().st_mtime_ns if EVENTS_PATH.is_file() else None)
-        c.events = prepare_events(raw, data[data["appid"].isin(ids)], lib.REVIEWED)
-        builders = event_slides(c)
-        if c.events["appid"].nunique() < len(ids):
-            quiet = [c.name(a) for a in ids if not c.events["appid"].eq(a).any()]
-            st.caption(f"No events yet for {join_names(quiet)}: add rows to data/story_events.csv.")
-        unchecked = int((~c.events["reviewed"].astype(bool)).sum())
-        if unchecked:
-            st.caption(f"⚠️ Event dates are drafts: the team has checked "
-                       f"{len(c.events) - unchecked} of {len(c.events)} so far.")
-    if not builders:
-        st.info("No pages yet: add events for these games to data/story_events.csv.")
-        return
+        events = prepare_events(raw, history[history["appid"].isin(ids)], lib.REVIEWED)
+        hc = HCtx(lib, history, ids, story.games, colors, events, story.log_games)
+        builders = history_slides(hc)
     show_article(story, builders, lib)

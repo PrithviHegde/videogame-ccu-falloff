@@ -19,7 +19,7 @@ An interactive look at the first 180 days after release for well-known Steam gam
 - **Data Story tab.** Choose one of five scrolling articles with charts and writeups.
   1. **Singleplayer Top 5** compares launch size, falloff, and where each game settles.
   2. **What Makes Multiplayer Games Last?** explores long-term player activity across five multiplayer games.
-  3. **Peaks + Falloffs** marks updates, DLC, and mod releases on game curves and compares the seven days before and after each event.
+  3. **Peaks + Falloffs** follows the full Steam histories of five games, marks major events on their curves, and compares each game against its best month.
   4. **Friendslop** compares the first 180 days of five co-op games.
   5. **Free Games Falloff** compares launch and falloff patterns for free-to-play games.
 
@@ -86,11 +86,15 @@ before publishing the snapshot.
 
 ## Editing the Data Story
 
-- **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). Order there is the order on the charts. A game that isn't in `processed/launch_daily.parquet` yet is listed as "waiting for player data" on the page, and appears by itself once you add it (see *Adding a game*).
+- **Which games a story covers:** edit the `games` list of that story in `stories.py` (`AppID: name`). The list sets the chart order. Ranking stories read `processed/launch_daily.parquet`. Peaks + Falloffs reads `processed/history.parquet`. Missing games appear in a warning until their data is available.
 - **Games waiting for data:** Hogwarts Legacy, PUBG: Battlegrounds, Counter-Strike 2 and Battlefield 6 are already in `GAMES` in `build_launch_data.py`. Download their SteamDB exports (the steps below) and run `python build_launch_data.py`, then `python build_game_info.py`. Counter-Strike 2 starts on its 2023-09-27 launch, not the 2012 date on the shared Steam page.
-- **Updates, DLC and mods (story 3):** one row per event in `data/story_events.csv`: `appid`, `date` (`2022-03-17`), `type` (`Update`, `DLC`, `Mods`, `Season` or `Event`), `title`, `source` (a link), `notes`, and **Looks Good?** once someone has checked the date against the source. The seeded rows are drafts, and the page says how many are still unchecked. Events outside a game's first 180 days are ignored, and a game needs at least 4 days of data on each side of an event for the before/after comparison.
+- **Events (story 3, Peaks + Falloffs):** one row per event in `data/story_events.csv`, drawn as a ⚑ flag on the game's chart (like the peak flags in stories 1 and 2) and listed under "Key moments" in its writeup: `appid`, `date` (`2022-03-17`), `type` (`Update`, `DLC`, `Edition`, `Mods`, `Sale`, `Media` or `Event`), `title`, `caption` (the 1–4 word flag label), `reason` (one short line for the hover box and the writeup; it must fit in two lines of 64 characters), `source` (a link), `notes`, and **Looks Good?** once someone has checked the date against the source. Only add events that clearly matter to the story: big expansions, new editions, launches, outside moments like a TV show. Leave out patches and minor updates; the writeup's trend points can mention smaller events without a flag.
 - **Peak flags (`data/peak_annotations.csv`):** adds compact `⚑ Label` flags above notable player spikes across both Data Story and Interactive charts, with hover explanations and Highlights bullets. Only rows marked `isHumanVerified=True` are shown on the UI (see *Creating and evaluating peak flags* below).
-- **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` stories compare their games, `EVENTS` stories use the events file, `SOON` is a placeholder.
+- **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` compares launch and falloff, `HISTORY` uses the full-history dataset and events file, `MONTHLY` renders the multiplayer longevity analysis, and `SOON` is a placeholder.
+
+## Deep-dive data
+
+Peaks + Falloffs uses the committed `processed/history.parquet`. To update it, run `python build_history_data.py`. The builder uses daily peaks from a manually downloaded full-history SteamDB export when available, and monthly peaks from `data/steamcharts_monthly.csv` otherwise. The game's default chart scale is set by `log_games` in `stories.py`.
 
 ## Adding a game
 
