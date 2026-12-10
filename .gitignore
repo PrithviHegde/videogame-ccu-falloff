@@ -23,3 +23,6 @@ backup_before_extension_*/
 
 # Team-edited peak markers/flags for Data Story and Interactive charts.
 !data/peak_annotations.csv
+
+# Monthly peaks from steamcharts.com for the deep-dive games.
+!data/steamcharts_monthly.csv
