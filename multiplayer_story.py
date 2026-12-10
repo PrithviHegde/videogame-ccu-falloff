@@ -12,12 +12,12 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.colors import sample_colorscale
 import streamlit as st
+import multiplayer_recovery
 
 ROOT = Path(__file__).resolve().parent
 MONTHLY_PATH = ROOT / "processed" / "multiplayer_monthly.parquet"
 RECOVERY_EVENTS_PATH = ROOT / "data" / "pubg_recovery_events.tsv"
 CCU = "Monthly Average CCU"
-RELATIVE = "% of historical maximum monthly average"
 PUBG, H1Z1, NEW_WORLD = 578080, 433850, 1063730
 MEETS, BELOW, MISSING = "#4bc687", "#657181", "#405775"
 HEATMAP_MISSING = "#43464d"
@@ -90,15 +90,6 @@ def post_peak(series: pd.Series) -> pd.Series:
 def threshold_counts(values: pd.Series, threshold: float) -> tuple[int, int]:
     observed = values.dropna()
     return int(observed.ge(threshold).sum()), len(observed)
-
-
-def complete_mean(series: pd.Series, months: pd.DatetimeIndex) -> float:
-    window = series.reindex(months)
-    return float(window.mean()) if window.notna().all() else float("nan")
-
-
-def latest_window(data: pd.DataFrame) -> pd.DatetimeIndex:
-    return pd.date_range(end=data["month"].max(), periods=12, freq="MS")
 
 
 def recovery_extrema(series: pd.Series) -> tuple[pd.Timestamp | None, pd.Timestamp | None]:
@@ -391,7 +382,8 @@ def story_launches(histories, plot):
 def story_after_peak(histories, plot):
     st.markdown(
         "For three years after their historical peaks, Counter-Strike and Dota 2 never fell below half "
-        "of their highest monthly average player count. PUBG reached that level in only five months."
+        "of their highest monthly average player count. "
+        "PUBG remained at or above that level in only five of the following 36 months."
         "\n\nBut does falling far from a peak necessarily mean a game is struggling?"
     )
     st.html("""
@@ -494,6 +486,8 @@ def story_after_peak(histories, plot):
     )
     st.markdown("Despite its decline, PUBG still averaged over 440,000 concurrent Steam players during those three years."
                 "\n\nFalling from a peak is not the same as failing.")
+    st.markdown("**But what happens after those first three years?** "
+                "Follow the games that spent part of that window below half their record monthly average.")
 
 
 def recovery_drivers(pubg: pd.Series, events: pd.DataFrame) -> None:
@@ -539,7 +533,9 @@ def recovery_drivers(pubg: pd.Series, events: pd.DataFrame) -> None:
             change = f"{100 * (final / initial - 1):+.1f}%".replace("-", "−")
             stats.append(f"<span><strong>{change}</strong> {period}</span>")
 
-    st.markdown("### What Drove the Comeback?")
+    st.markdown("### What May Have Driven the Comeback?")
+    st.write("The dates show what coincided with changes in Steam activity. They cannot isolate "
+             "the effect of an update, policy, or event.")
     st.markdown("Seven potential drivers behind PUBG's renewed activity.")
     sections = []
     for number, (heading, subtitle, description, examples) in enumerate(drivers, start=1):
@@ -570,22 +566,22 @@ def recovery_drivers(pubg: pd.Series, events: pd.DataFrame) -> None:
         )
     st.html(
         '<style>'
-        '.st-key-section_multiplayer_longevity_3 .recovery-drivers{container-type:inline-size}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.75rem}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.65rem;'
+        '.st-key-section_multiplayer_longevity_4 .recovery-drivers{container-type:inline-size}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.75rem}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.65rem;'
         'padding:.78rem 0;border-top:1px solid #344353}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver:first-child{grid-column:1/-1}'
-        f'.st-key-section_multiplayer_longevity_3 .recovery-driver-number,.st-key-section_multiplayer_longevity_3 .recovery-stats strong{{color:{RECOVERY_GOLD}}}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver-number{font-weight:750;font-size:1.35rem;line-height:1.2}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver h4{color:#f2f5f7;margin:0;padding:0;font-size:1.12rem;line-height:1.2}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver p{margin:.3rem 0;line-height:1.35;font-size:.91rem}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver .recovery-driver-subtitle{color:#e8d4a6;font-weight:600;margin:.12rem 0 .35rem}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver .recovery-driver-events{margin:.4rem 0 0;padding:0;list-style:none;color:#b8c7d6}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver .recovery-driver-events li,'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver .recovery-driver-sources{font-size:.81rem;margin:.12rem 0}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver a{color:#c7d5e0;text-underline-offset:.16em;overflow-wrap:anywhere}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-driver time{color:#b8c7d6;white-space:normal;margin-left:.25rem}'
-        '.st-key-section_multiplayer_longevity_3 .recovery-stats{display:flex;flex-wrap:wrap;gap:.25rem 1rem;color:#b8c7d6;font-size:.85rem;margin:.42rem 0}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver:first-child{grid-column:1/-1}'
+        f'.st-key-section_multiplayer_longevity_4 .recovery-driver-number,.st-key-section_multiplayer_longevity_4 .recovery-stats strong{{color:{RECOVERY_GOLD}}}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver-number{font-weight:750;font-size:1.35rem;line-height:1.2}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver h4{color:#f2f5f7;margin:0;padding:0;font-size:1.12rem;line-height:1.2}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver p{margin:.3rem 0;line-height:1.35;font-size:.91rem}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver .recovery-driver-subtitle{color:#e8d4a6;font-weight:600;margin:.12rem 0 .35rem}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver .recovery-driver-events{margin:.4rem 0 0;padding:0;list-style:none;color:#b8c7d6}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver .recovery-driver-events li,'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver .recovery-driver-sources{font-size:.81rem;margin:.12rem 0}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver a{color:#c7d5e0;text-underline-offset:.16em;overflow-wrap:anywhere}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-driver time{color:#b8c7d6;white-space:normal;margin-left:.25rem}'
+        '.st-key-section_multiplayer_longevity_4 .recovery-stats{display:flex;flex-wrap:wrap;gap:.25rem 1rem;color:#b8c7d6;font-size:.85rem;margin:.42rem 0}'
         '@container(max-width:580px){.recovery-driver-grid{grid-template-columns:minmax(0,1fr)}}'
         '</style>'
         f'<div class="recovery-drivers"><div class="recovery-driver-grid">{"".join(sections)}</div></div>'
@@ -617,17 +613,17 @@ def recovery_event_key(events: pd.DataFrame, visible: pd.Series) -> None:
     if items:
         st.html(
             '<style>'
-            '.st-key-section_multiplayer_longevity_3 .st-key-recovery_chart_view{container:recovery-chart / inline-size}'
-            '.st-key-section_multiplayer_longevity_3 .st-key-recovery_chart_view .recovery-event-key{display:none}'
+            '.st-key-section_multiplayer_longevity_4 .st-key-recovery_chart_view{container:recovery-chart / inline-size}'
+            '.st-key-section_multiplayer_longevity_4 .st-key-recovery_chart_view .recovery-event-key{display:none}'
             '@container recovery-chart (width < 540px){'
-            '.st-key-section_multiplayer_longevity_3 .st-key-recovery_chart_view .st-key-mp_plot_pubg .annotation{display:none}'
-            '.st-key-section_multiplayer_longevity_3 .st-key-recovery_chart_view .recovery-event-key{display:block}'
+            '.st-key-section_multiplayer_longevity_4 .st-key-recovery_chart_view .st-key-mp_plot_pubg .annotation{display:none}'
+            '.st-key-section_multiplayer_longevity_4 .st-key-recovery_chart_view .recovery-event-key{display:block}'
             '}'
-            '.st-key-section_multiplayer_longevity_3 .recovery-event-key h4{margin:0;font-size:1rem;padding:0}'
-            '.st-key-section_multiplayer_longevity_3 .recovery-event-key ul{margin:.25rem 0 0;padding:0;list-style:none}'
-            '.st-key-section_multiplayer_longevity_3 .recovery-event-key li{padding:.45rem 0;border-bottom:1px solid #344353;font-size:.85rem;line-height:1.35}'
-            f'.st-key-section_multiplayer_longevity_3 .recovery-event-key a{{color:{RECOVERY_GOLD};overflow-wrap:anywhere}}'
-            '.st-key-section_multiplayer_longevity_3 .recovery-event-key span{display:block;color:#b8c7d6}'
+            '.st-key-section_multiplayer_longevity_4 .recovery-event-key h4{margin:0;font-size:1rem;padding:0}'
+            '.st-key-section_multiplayer_longevity_4 .recovery-event-key ul{margin:.25rem 0 0;padding:0;list-style:none}'
+            '.st-key-section_multiplayer_longevity_4 .recovery-event-key li{padding:.45rem 0;border-bottom:1px solid #344353;font-size:.85rem;line-height:1.35}'
+            f'.st-key-section_multiplayer_longevity_4 .recovery-event-key a{{color:{RECOVERY_GOLD};overflow-wrap:anywhere}}'
+            '.st-key-section_multiplayer_longevity_4 .recovery-event-key span{display:block;color:#b8c7d6}'
             '</style>'
             '<section class="recovery-event-key" aria-labelledby="recovery-event-key-heading">'
             '<h4 id="recovery-event-key-heading">Chart events</h4>'
@@ -646,7 +642,7 @@ def story_recovery(histories, lib, plot):
         growth = 100 * (pubg[high] - pubg[low]) / pubg[low]
         st.html(
             '<div class="recovery-summary" style="text-align:center;padding:.15rem 0 0">'
-            '<div class="recovery-metric">MAXIMUM RECOVERY</div>'
+            '<div class="recovery-metric">GROWTH FROM POST-PEAK LOW</div>'
             f'<strong style="display:block;color:{RECOVERY_HIGHLIGHT};'
             f'font-size:clamp(3rem,9vw,5.5rem);line-height:.95;letter-spacing:-.04em">{growth:+.1f}%</strong>'
             '<div class="recovery-comparison" style="display:inline-grid;'
@@ -669,68 +665,57 @@ def story_recovery(histories, lib, plot):
         recovery_event_key(chart_events, pubg.reindex(chart.data[0].x))
     st.html(
         '<small style="color:#b8c7d6;display:block;line-height:1.45">'
-        "Source: SteamCharts monthly average concurrent players. Maximum Recovery measures the percentage "
+        "Source: SteamCharts monthly average concurrent players. Growth from Post-Peak Low measures the percentage "
         "increase from the lowest observed month after PUBG’s historical peak to the highest observed month "
         "after that low. The chart continues through the latest complete month. "
         "The trailing mean uses 12 consecutive observed months. "
         "The trailing 12-month mean smooths short-term fluctuations to highlight longer-term changes in player activity. "
         "Event CCU values are monthly averages.</small>"
     )
+    st.caption("The highlighted change compares two individual monthly averages. The preceding comparison "
+               "uses rolling 12-month means, which smooth brief spikes.")
     recovery_drivers(pubg, events)
     st.markdown("**A comeback is more than a temporary surge.**\n\n"
                 "Sustained activity takes more than a single successful update.")
-
-
-def story_long_term(histories, window, plot):
-    stats = []
-    for appid, game in GAMES.items():
-        series = histories[appid]
-        mean = complete_mean(series, window)
-        peak = series.max()
-        relative = 100 * mean / peak if peak > 0 else np.nan
-        stats.append((appid, game.name, mean, peak, relative, int(series.reindex(window).notna().sum())))
-    st.caption(f"Shared window: {window[0]:%B %Y}–{window[-1]:%B %Y}. Games need all 12 observations "
-               "to receive an average and a point. The X-axis uses a logarithmic scale.")
-    fig = go.Figure()
-    positions = {730: "top left", 570: "bottom left", PUBG: "middle left",
-                 H1Z1: "top left", NEW_WORLD: "top right"}
-    for appid, name, mean, peak, relative, _ in stats:
-        if not (mean > 0 and pd.notna(relative)):
-            continue
-        fig.add_scatter(x=[mean], y=[relative], text=[name], name=name, mode="markers+text",
-                        marker=dict(color=GAMES[appid].color, size=12),
-                        textposition=positions[appid], cliponaxis=False,
-                        hovertemplate=f"{name}<br>12-month mean: %{{x:,.2f}} CCU<br>"
-                                      f"Historical maximum: {ccu(peak)} CCU<br>%{{y:.2f}}% of maximum<extra></extra>")
-    fig.update_layout(showlegend=False)
-    fig.update_xaxes(title=f"Latest 12-month mean {CCU} (log)", type="log")
-    fig.update_yaxes(title=RELATIVE, range=[0, 105], ticksuffix="%")
-    plot("long_term", fig, 430, margin=dict(l=65, r=44, t=18, b=55))
-    st.dataframe([{"Game": name, "12-month mean CCU": ccu(mean), "Historical maximum": ccu(peak),
-                   "% of maximum": pct(relative), "Observed months": f"{observed}/12"}
-                  for _, name, mean, peak, relative, observed in stats], hide_index=True)
-    complete = [row for row in stats if pd.notna(row[4])]
-    if complete:
-        _, name, mean, _, share, _ = max(complete, key=lambda row: row[2])
-        st.markdown(f"**{name}** has the largest average in this window at **{ccu(mean)}** CCU "
-                    f"(**{pct(share)}** of its historic high). A game's absolute audience and how close it "
-                    "is to its own peak answer different questions. These five cases illustrate both measures.")
+    st.markdown("### What lasts beyond launch?")
+    st.write("Counter-Strike grew far beyond its early audience. New World reached its Steam high in "
+             "its first full month. Dota 2 sustained high activity for years, while later increases in "
+             "H1Z1 came from a small base. PUBG shows a different possibility: a game can fall far below "
+             "its peak and rebuild a large audience years later.")
+    st.caption("Five selected histories, one detailed case study. Steam concurrency does not identify "
+               "unique players, individual retention, or causes. CS:GO and CS2 share app ID 730. "
+               "New World's PlayStation and Xbox audiences after October 2024 are outside these counts.")
 
 
 def sections(data, lib, config):
+    st.html("""<style>
+      [class*="st-key-section_multiplayer_longevity_"][data-testid="stVerticalBlock"] {padding-bottom:clamp(38px,7dvh,88px)}
+      .st-key-section_multiplayer_longevity_4[data-testid="stVerticalBlock"] {padding-bottom:clamp(120px,44dvh,520px)}
+      :is(.st-key-mp_plot_history,.st-key-mp_plot_pubg)[data-testid="stElementContainer"] {
+        height:clamp(360px,55dvh,650px) !important; flex:none;
+      }
+      .st-key-mp_plot_pubg[data-testid="stElementContainer"] {min-height:460px}
+      [class*="st-key-section_multiplayer_longevity_"] [data-testid="stCaptionContainer"] p {color:#bfceda}
+    </style>""")
     histories = {appid: game_history(data, appid) for appid in GAMES}
-    window = latest_window(data)
 
     def plot(key, fig, height, margin=None):
-        lib.base_layout(fig, height)
+        fluid = key in ("history", "pubg")
+        lib.base_layout(fig, None if fluid else height)
         fig.update_layout(margin=margin or dict(l=52, r=16, t=30, b=56),
                           legend=dict(y=1.02, yanchor="bottom"))
-        st.plotly_chart(fig, width="stretch", key=f"mp_plot_{key}", config=config)
+        st.plotly_chart(fig, width="stretch", height="stretch" if fluid else "content",
+                        key=f"mp_plot_{key}", config=config)
 
+    focus = []
+    for appid, history in histories.items():
+        above, observed = threshold_counts(relative_activity(post_peak(history), history.max()), 50)
+        if above < observed:
+            focus.append(appid)
     return [
         ("Multiplayer Games Over Time", partial(story_overview, histories, plot)),
         ("The First Five Years", partial(story_launches, histories, plot)),
         ("After the Peak", partial(story_after_peak, histories, plot)),
+        (multiplayer_recovery.TITLE, partial(multiplayer_recovery.show, histories, GAMES, focus, plot)),
         ("The Art of Coming Back", partial(story_recovery, histories, lib, plot)),
-        ("Beyond the Initial Hype", partial(story_long_term, histories, window, plot)),
     ]

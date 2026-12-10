@@ -96,14 +96,6 @@ def test_fingerprint_excludes_peak_and_missing_months_from_threshold_counts():
     assert "At or above 50% of peak" in fig.data[0].text[3]
 
 
-def test_shared_windows_require_complete_observations():
-    series = game_series("2023-01", list(range(48)))
-    window = mp.latest_window(pd.DataFrame({"month": series.index[:-1]}))
-    assert window[0] == pd.Timestamp("2025-12-01") and window[-1] == pd.Timestamp("2026-11-01")
-    assert mp.complete_mean(series, window) == 40.5
-    assert np.isnan(mp.complete_mean(series.drop(window[2]), window))
-
-
 def test_recovery_extrema_use_full_history_and_follow_the_peak():
     series = game_series("2019-09", [1, 100, 10, np.nan, 50, 40])
     assert mp.recovery_extrema(series) == (pd.Timestamp("2019-11-01"), pd.Timestamp("2020-01-01"))
@@ -161,8 +153,8 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
         "Multiplayer Games Over Time",
         "The First Five Years",
         "After the Peak",
+        "Beyond the First Three Years",
         "The Art of Coming Back",
-        "Beyond the Initial Hype",
     ]
     assert [node.value for node in at.markdown if 'class="op-section"' in node.value] == [
         f'<div class="op-section">{name}</div>' for name in section_names
@@ -175,11 +167,11 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
         return [json.loads(node.proto.spec) for node in at.get("plotly_chart")]
 
     initial_figures = figures()
-    assert [figure["layout"]["height"] for figure in initial_figures] == [455, 405, 214, 214, 214, 214, 214, 516, 430]
+    assert [figure["layout"].get("height") for figure in initial_figures] == [None, 405, 214, 214, 214, 214, 214, 410, None]
     overview, heatmap = initial_figures[:2]
     assert {t["name"] for t in overview["data"]} == {g.name for g in mp.GAMES.values()}
     assert not at.multiselect
-    assert {group.key for group in at.button_group} == {"story", "mp_relative_threshold"}
+    assert {group.key for group in at.button_group} == {"story", "mp_relative_threshold", "mp_observation_window"}
     overview_text = " ".join(node.value for node in at.markdown)
     assert "Multiplayer Games Over Time" in overview_text
     intro = "In January 2018, PUBG averaged nearly 1.6 million concurrent players on Steam."
@@ -215,7 +207,7 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
     notes = " ".join(node.proto.body for node in at.get("html"))
     assert "New World expanded to consoles in October 2024" in notes
     assert "Neutral charcoal marks" not in notes
-    assert {group.key for group in at.button_group} == {"story", "mp_relative_threshold"}
+    assert {group.key for group in at.button_group} == {"story", "mp_relative_threshold", "mp_observation_window"}
     assert "The First Five Years" in page_text
     assert "over 410,000" in page_text and "just 16,000" in page_text
     assert "around 374,000" in page_text and "fewer than 500" in page_text
@@ -229,7 +221,7 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
     assert not at.selectbox and not at.expander
     page_text = " ".join(node.value for node in at.markdown)
     assert "After the Peak" in page_text
-    assert "PUBG reached that level in only five months" in page_text
+    assert "PUBG remained at or above that level in only five of the following 36 months." in page_text
     assert "over 440,000" in page_text
     assert not any(label in page_text for label in ("Palette A", "Palette B", "Sunset Violet", "Sunset Rose"))
     assert abs(mp.post_peak(pubg).mean() - 441174.19) < .01
@@ -258,19 +250,19 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
             center = ring["layout"]["annotations"][0]["text"]
             assert f"{hits / 36:.1%}" in center and f"{hits} / 36 months" in center
 
-    recovery = initial_figures[7]
+    recovery = initial_figures[8]
     assert recovery["data"][0]["line"]["color"] == "#F0BF5A"
     assert "shapes" not in recovery["layout"]
-    assert not at.expander and {group.key for group in at.button_group} == {"story", "mp_relative_threshold"}
+    assert not at.expander and {group.key for group in at.button_group} == {"story", "mp_relative_threshold", "mp_observation_window"}
     note = " ".join(node.proto.body for node in at.get("html"))
-    assert "MAXIMUM RECOVERY" in note and note.count("+150.0%") == 1
+    assert "GROWTH FROM POST-PEAK LOW" in note and note.count("+150.0%") == 1
     assert "<strong>141K</strong><span>NOV 2021</span>" in note
     assert "<strong>353K</strong><span>APR 2026</span>" in note
     assert "MONTHLY AVERAGE CCU" in note
     assert "The trailing 12-month mean smooths short-term fluctuations to highlight longer-term changes in player activity." in note
     assert recovery["data"][1]["name"] == "Trailing 12-month mean"
     assert recovery["data"][1]["line"]["dash"] == "dash"
-    assert recovery["layout"]["height"] == 516
+    assert "height" not in recovery["layout"]
     assert recovery["layout"]["xaxis"]["fixedrange"]
     assert recovery["layout"]["yaxis"]["type"] == "linear" and recovery["layout"]["yaxis"]["range"][0] == 0
     events = [
@@ -306,7 +298,7 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
         assert ("Event date:" in marker["hovertemplate"]) == ("Event date:" in date)
         assert "620,000" not in marker["hovertemplate"]
     context = " ".join(node.value for node in at.markdown)
-    assert "What Drove the Comeback?" in context
+    assert "What May Have Driven the Comeback?" in context
     assert "Seven potential drivers behind PUBG's renewed activity." in context
     assert "A comeback is more than a temporary surge." in context
     assert "Sustained activity takes more than a single successful update." in context
@@ -324,8 +316,69 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
     assert "September 2023 ·" in key
     assert "7 February 2024 ·" in key
 
-    final = initial_figures[8]
-    assert final["layout"]["xaxis"]["type"] == "log"
-    assert {t["name"] for t in final["data"]} == {g.name for g in mp.GAMES.values()}
-    assert len(at.dataframe) == 1
-    assert at.dataframe[0].value["Observed months"].tolist() == ["12/12"] * 5
+    assert "What lasts beyond launch?" in context
+    assert context.index("cannot isolate") < context.index("Seven potential drivers")
+
+
+def test_post_peak_windows_against_raw_snapshot():
+    from math import fsum
+    from multiplayer_recovery import post_peak_frame
+
+    raw = pd.read_parquet(mp.MONTHLY_PATH)
+    assert len(raw) == 655
+    for k in mp.GAMES:
+        game = raw[raw.appid == k].sort_values("year_month")
+        values = dict(zip(pd.PeriodIndex(game.year_month, freq="M"), game.avg_ccu))
+        peak = max(values, key=values.get)
+        s = pd.Series(game.avg_ccu.to_list(), index=pd.to_datetime(game.year_month))
+        frame = post_peak_frame(s)
+        for month, row in frame.iterrows():
+            date = peak + month
+            assert row.raw == values[date]
+            assert row.raw_pct == pytest.approx(100*row.raw/values[peak])
+            if month < 12:
+                assert pd.isna(row["mean"])
+            else:
+                expected = fsum(values[date-i] for i in range(12))/12
+                assert row["mean"] == pytest.approx(expected)
+                assert row.mean_pct == pytest.approx(100*expected/values[peak])
+        dropped = post_peak_frame(s.drop((peak+25).to_timestamp()))
+        assert dropped.loc[25:36, "mean"].isna().all()
+        assert pd.notna(dropped.loc[37, "mean"])
+
+
+def test_production_observation_windows_and_fixed_p3_selection():
+    from multiplayer_recovery import AFTER, FULL
+
+    at = open_story()
+    assert not at.selectbox
+    assert all(node.proto.popover.label != "Story previews" for node in at.get("popover"))
+    for threshold in [25, 75]:
+        at.button_group(key="mp_relative_threshold").set_value(threshold).run()
+        assert not at.exception
+        figures = [json.loads(node.proto.spec) for node in at.get("plotly_chart")]
+        comparison, pubg = figures[-2:]
+        assert {line["name"] for line in comparison["data"]} == {"PUBG","H1Z1","New World"}
+        assert [max(line["x"]) for line in comparison["data"][::2]] == [106,112,61]
+        assert all(line["x"][0] == 36 for line in comparison["data"][::2])
+        assert len(pubg["layout"]["annotations"]) == 10
+    focused = comparison
+    control = at.button_group(key="mp_observation_window")
+    assert control.value == AFTER
+    control.set_value(FULL).run()
+    full = json.loads(at.get("plotly_chart")[-2].proto.spec)
+    assert full["layout"]["xaxis"]["range"][0] == 0
+    assert focused["layout"]["xaxis"]["tick0"] == 36
+    assert full["layout"]["xaxis"]["dtick"] == focused["layout"]["xaxis"]["dtick"] == 12
+    assert full["layout"]["yaxis"]["range"][1] > focused["layout"]["yaxis"]["range"][1]
+    shade, guide = full["layout"]["shapes"]
+    assert (shade["x0"], shade["x1"], guide["x0"], guide["line"]["dash"]) == (0, 36, 36, "dash")
+    for context, focus in zip(full["data"][::2], focused["data"][::2], strict=True):
+        assert context["y"][:12] == [None] * 12 and context["y"][12] is not None
+        assert context["x"][36:] == focus["x"]
+        assert context["y"][36:] == focus["y"]
+    at.button_group(key="mp_relative_threshold").set_value(50).run()
+    assert at.button_group(key="mp_observation_window").value == FULL
+    at.button_group(key="story").set_value("singleplayer").run()
+    at.button_group(key="story").set_value(STORY).run()
+    assert at.button_group(key="mp_observation_window").value == FULL
