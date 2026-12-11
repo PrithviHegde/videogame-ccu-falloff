@@ -587,7 +587,8 @@ def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = N
                 continue
             if slide.scale:
                 st.segmented_control("Scale", [LINEAR, LOG], default=slide.scale[1], required=True,
-                                     key=slide.scale[0], help="Log spaces the heights by ratio, so a "
+                                     key=slide.scale[0], persist_state="session",
+                                     help="Log spaces the heights by ratio, so a "
                                      "climb from 1,000 to 10,000 looks as big as 10,000 to 100,000.")
             for k, fig in enumerate(slide.figs):
                 show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")

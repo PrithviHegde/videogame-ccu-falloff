@@ -51,9 +51,9 @@ STORIES = [
     ),
     Story(
         id="multiplayer_longevity",
-        label="Story 2 · What Makes Multiplayer Games Last?",
-        title="What Makes Multiplayer Games Last?",
-        intro="Beyond the initial hype: five games, different paths to longevity.",
+        label="Story 2 · Multiplayer Longevity",
+        title="Beyond the Peak",
+        intro="The Long-Term Journey of Multiplayer Games",
         kind=MONTHLY,
     ),
     Story(

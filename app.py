@@ -1616,25 +1616,44 @@ st.html(
     unsafe_allow_javascript=True,
 )
 
-tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change="rerun",
+def change_view() -> None:
+    if st.session_state["view"] == "Data Story":
+        st.session_state["game_picker"] = False
+
+
+@st.cache_data(show_spinner=False)
+def launch_stages(data: pd.DataFrame) -> dict:
+    return {appid: game_stages(game) for appid, game in data.groupby("appid", sort=False)}
+
+
+def view_ready(container, view: str) -> None:
+    container.html(f'<span data-op-view-ready="{view}" aria-hidden="true"></span>')
+
+
+st.html(Path(__file__).with_name("view_transition.css"))
+transition_script = Path(__file__).with_name("view_transition.js").read_text(encoding="utf-8")
+st.html(f'<style>[data-testid="stElementContainer"]:has(.op-view-transition){{display:none}}</style>'
+        f'<span class="op-view-transition"></span><script>{transition_script}</script>',
+        unsafe_allow_javascript=True)
+tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change=change_view,
                                    bind="query-params")
 
 data = load_data(DATA_PATH.stat().st_mtime_ns)
 names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
-stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
+stages = launch_stages(data)
 FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
 state = st.session_state
 
 if tab_story.open:
-    # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
-    # Save the dashboard values separately while its widgets are unmounted.
+    # Save dashboard values while the Interactive widgets are unmounted.
     if "dashboard_state" not in state:
-        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout", "curve")
+        keys = ("games", *FILTER_KEYS, "game_filters", "days", "units", "axis", "layout", "curve")
         state["dashboard_state"] = {key: state[key] for key in keys if key in state}
     with tab_story:
         # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
         storyboard.render(types.SimpleNamespace(**globals()), data, names, stages)
+    view_ready(tab_story, "story")
     st.stop()
 
 # Write the saved values before creating the widgets so Streamlit sends them to the browser.
@@ -1843,7 +1862,7 @@ st.html("""
     """)
 st.html(Path(__file__).with_name("dashboard_responsive.css"))
 
-st.markdown(
+tab_dashboard.markdown(
     '<div class="op-hero">How fast do players leave after launch?</div>',
     unsafe_allow_html=True,
 )
@@ -2103,16 +2122,17 @@ with st.sidebar.container(key="display_settings", gap="small"):
 sidebar.show_about_data(MAX_DAYS)
 
 if not ids:
-    st.info("Your selected games are hidden by the current filters. Change a filter or click “Reset filters”."
-            if picked else
-            "Pick a game in the sidebar to start." if shown
-            else "No games match the current filters. Remove a filter or click “Reset filters”.")
+    tab_dashboard.info("Your selected games are hidden by the current filters. Change a filter or click “Reset filters”."
+                       if picked else
+                       "Pick a game in the sidebar to start." if shown
+                       else "No games match the current filters. Remove a filter or click “Reset filters”.")
+    view_ready(tab_dashboard, "dashboard")
     st.stop()
 
 if len(ids) == 1:
-    st.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
+    tab_dashboard.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
 
-with st.container(border=True, key="chart_box"):
+with tab_dashboard.container(border=True, key="chart_box"):
     # A–B comparison (One chart only): none until the user drags across the chart;
     # then a table of days A and B above it, and the chart zooms to them.
     endpoints = None
@@ -2248,3 +2268,5 @@ with st.container(border=True, key="chart_box"):
         render_comparison_chart(strip_figure, config, f"{strip_height(ids, comparison_labels)}px",
                                 zoomed=False, key="strip", narrow=compact_strip,
                                 on_focus=partial(focus_from_chart, chart_key="strip"))
+
+view_ready(tab_dashboard, "dashboard")

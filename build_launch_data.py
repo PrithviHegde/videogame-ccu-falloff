@@ -8,6 +8,8 @@
 3. Add the game to GAMES below with its official release date from its Steam
    store page, then run:
        python build_launch_data.py
+   To refresh only specific games, pass their App IDs with --appid. This
+   retains every other game's stored observations and the existing default.
 
 Day 0 is the official release date. The output keeps the first DAYS days for
 each game: one row per day with that day's peak number of concurrent players.
@@ -15,9 +17,13 @@ Games whose data doesn't cover those days are skipped, with the reason printed.
 """
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 ROOT = Path(__file__).resolve().parent
 RAW_DIR = ROOT / "data" / "raw" / "steamdb"
@@ -70,6 +76,10 @@ GAMES = {
     2139460: ("Once Human", "2024-07-09"),
     2429640: ("Throne and Liberty", "2024-10-01"),
     #3393110: ("AION 2", "2026-10-05"), Game has not been out for more than 180 Days
+    # Multiplayer Longevity. Use Steam's official PC release, after beta or Early Access.
+    570: ("Dota 2", "2013-07-09"),
+    433850: ("H1Z1 / Z1 Battle Royale", "2018-02-28"),
+    1063730: ("New World", "2021-09-28"),  # Original release, before Aeternum.
 }
 
 
@@ -134,9 +144,10 @@ def check_window(daily: pd.Series, window: pd.DataFrame, release: str) -> str | 
     return None
 
 
-def build() -> pd.DataFrame:
+def build(appids: list[int] | None = None) -> pd.DataFrame:
+    games = GAMES if appids is None else {appid: GAMES[appid] for appid in appids}
     frames, skipped = [], []
-    for appid, (name, release) in GAMES.items():
+    for appid, (name, release) in games.items():
         path = RAW_DIR / f"steamdb_chart_{appid}.csv"
         if not path.is_file():
             skipped.append((name, f"missing {path.relative_to(ROOT)}"))
@@ -163,27 +174,61 @@ def build() -> pd.DataFrame:
     return out
 
 
-if __name__ == "__main__":
+def update_selected(existing: pd.DataFrame, new_data: pd.DataFrame) -> pd.DataFrame:
+    """Retain untouched rows and insert refreshed games at their previous position."""
+    updated = set(new_data["appid"])
+    chunks = []
+    for appid, rows in existing.groupby("appid", sort=False):
+        chunks.append(new_data.loc[new_data["appid"].eq(appid)] if appid in updated else rows)
+    chunks.append(new_data.loc[~new_data["appid"].isin(existing["appid"])])
+    return pd.concat(chunks, ignore_index=True).astype(existing.dtypes.to_dict())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--appid", type=int, choices=GAMES, nargs="+",
+                        help="Update only these Steam App IDs")
+    args = parser.parse_args()
     print("Included:")
-    new_data = build()
+    new_data = build(args.appid)
+    existing_schema = None
 
     if OUT_PATH.is_file():
         existing = pd.read_parquet(OUT_PATH)
-        kept = existing[~existing["appid"].isin(new_data["appid"])]
-        data = pd.concat([kept, new_data], ignore_index=True)
-        # Preserve the GAMES dict order so the app's default game stays first
-        order = {appid: i for i, appid in enumerate(GAMES)}
-        data = (
-            data.assign(_order=data["appid"].map(order).fillna(len(order)))
-            .sort_values(["_order", "day"])
-            .drop(columns="_order")
-            .reset_index(drop=True)
-        )
+        if args.appid is not None:
+            data = update_selected(existing, new_data)
+            existing_schema = pq.read_schema(OUT_PATH)
+        else:
+            kept = existing[~existing["appid"].isin(new_data["appid"])]
+            data = pd.concat([kept, new_data], ignore_index=True)
+            # Preserve the GAMES dict order so the app's default game stays first.
+            order = {appid: i for i, appid in enumerate(GAMES)}
+            data = (
+                data.assign(_order=data["appid"].map(order).fillna(len(order)))
+                .sort_values(["_order", "day"])
+                .drop(columns="_order")
+                .reset_index(drop=True)
+            )
     else:
         data = new_data
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    data.to_parquet(OUT_PATH, index=False)
+    # Replace only after the parquet write completes.
+    with NamedTemporaryFile(dir=OUT_PATH.parent, delete=False) as handle:
+        pending = Path(handle.name)
+    try:
+        if existing_schema is None:
+            data.to_parquet(pending, index=False)
+        else:
+            table = pa.Table.from_pandas(data, schema=existing_schema, preserve_index=False)
+            pq.write_table(table.replace_schema_metadata(existing_schema.metadata), pending)
+        pending.replace(OUT_PATH)
+    finally:
+        pending.unlink(missing_ok=True)
     print(f"\nWrote {data['appid'].nunique()} games, {len(data):,} rows to "
           f"{OUT_PATH.relative_to(ROOT)} ({OUT_PATH.stat().st_size / 1024:.0f} KB)")
+
+
+if __name__ == "__main__":
+    main()
 
