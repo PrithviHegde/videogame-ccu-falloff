@@ -49,7 +49,24 @@ def game_options(at: AppTest) -> list[str]:
 
 
 def game_picker(at: AppTest):
-    return next(node.proto.popover for node in at.sidebar.get("popover") if node.proto.popover.label == "Select games")
+    return next(node.proto.popover for node in at.sidebar.get("popover") if node.proto.popover.label == "Add games")
+
+
+def test_game_picker_onboarding_lasts_until_first_open():
+    at = open_app()
+
+    def guided():
+        return any(' data-guide-picker data-games=' in node.proto.body for node in at.sidebar.get("html"))
+
+    assert guided()
+    at.sidebar.button(key="explorer_filters_button").click().run()
+    assert guided()
+    open_game_picker(at)
+    assert not guided()
+    at.session_state["game_picker"] = False
+    at.run()
+    assert not guided()
+    assert at.session_state["games"] == [ELDEN]
 
 
 def chart_payloads(at: AppTest) -> list[dict]:
@@ -613,6 +630,8 @@ def test_dashboard_uses_production_sidebar_on_all_hosts(monkeypatch):
 
     blocks = {node.key: node for node in at.sidebar.get("flex_container")}
     toolbar = blocks["explorer_toolbar"]
+    assert at.session_state["games"] == [ELDEN]
+    assert game_picker(at).icon == ":material/search:"
     assert toolbar.proto.width_config.use_stretch
     assert toolbar.proto.flex_container.direction == toolbar.proto.flex_container.HORIZONTAL
     assert not toolbar.proto.flex_container.wrap
@@ -686,6 +705,8 @@ def test_compact_game_list_add_remove_and_clear():
             at.button(key=f"add_game_{appid}").click().run()
         assert_healthy(at)
         assert at.session_state["games"] == games[:count]
+        assert any(f'data-games="{count}">Game Explorer</h2>' in node.proto.body
+                   for node in at.sidebar.get("html"))
         options = game_options(at)
         assert at.session_state["game_picker"] == (count < 8)
         assert len(options) == (N_GAMES - count if count < 8 else 0)

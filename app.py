@@ -136,11 +136,17 @@ st.markdown(
       border-radius:4px!important;box-shadow:0 1px 0 rgba(0,0,0,.25)
     }
     [data-testid="stCaptionContainer"] p{color:#8f98a0;font-size:.92rem}
-    /* Streamlit's top toolbar (Deploy, menu) is a transparent strip across the top
-       60px; it swallowed clicks on the tab labels. Let clicks through its empty part. */
-    [data-testid="stToolbar"]{pointer-events:none}
+    /* Streamlit's header strip (with its toolbar: Deploy, the ⋮ menu) is invisible
+       but sits on top of the page: anything scrolled under it, such as the story
+       cards, stopped taking clicks. Let clicks through, except on its own buttons. */
+    [data-testid="stHeader"],[data-testid="stToolbar"]{pointer-events:none}
+    [data-testid="stHeader"] button,[data-testid="stHeader"] a,
+    [data-testid="stHeader"] [role="button"],
     [data-testid="stToolbar"] button,[data-testid="stToolbar"] a,
     [data-testid="stToolbar"] [role="button"]{pointer-events:auto}
+    /* The sidebar's « (collapse) button: centered over the filter button below it,
+       instead of ~12 px to its left. */
+    [data-testid="stSidebarCollapseButton"]{transform:translateX(12px)}
     .op-mast{display:flex;align-items:center;gap:12px;padding:0 0 10px;margin-bottom:0;
       border-bottom:1px solid #2a3f55}
     .op-logo{width:38px;height:38px;flex:none}
@@ -1641,6 +1647,22 @@ st.html("""
       border:1px solid #2a3f55;border-radius:4px;background:#223449;color:#F1F5F9;
       text-align:left
     }
+    .st-key-game_picker button[aria-haspopup="dialog"]:enabled{border-color:#659bc5;background:#253e54}
+    .st-key-game_controls:has([data-guide-picker]) .st-key-game_picker button[aria-expanded="false"]:enabled{
+      outline:1px solid #80c5f5;
+      box-shadow:0 0 7px 2px rgba(102,192,244,.42)
+    }
+    @media (prefers-reduced-motion:no-preference){
+      .st-key-game_controls:has([data-guide-picker]) .st-key-game_picker button[aria-expanded="false"]:enabled{
+        animation:game-picker-breathe 2.8s ease-in-out infinite
+      }
+      @keyframes game-picker-breathe{
+        50%{box-shadow:0 0 10px 3px rgba(102,192,244,.73)}
+      }
+    }
+    [data-testid="stSidebar"] .st-key-about_data[data-testid="stVerticalBlock"]{
+      margin-block-start:var(--about-chart-gap,0px)
+    }
     .st-key-game_picker button[aria-haspopup="dialog"]:focus-visible{border-color:#66c0f4}
     .st-key-game_picker button[aria-haspopup="dialog"] > div{
       width:100%;justify-content:space-between;margin-inline-end:0
@@ -1790,6 +1812,23 @@ st.html("""
     }
     .st-key-chart_toolbar > :last-child{grid-column:2}
     .st-key-chart_toolbar .op-ab-hint{margin:0}
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]{
+      position:relative;display:grid;place-items:center;width:100%;padding:0;
+      color:#a7b3bf;background:transparent;border:0
+    }
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]:is(:hover,:focus-visible,[aria-expanded="true"]){
+      color:#66c0f4;background:transparent
+    }
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]:focus-visible{outline-offset:-2px}
+    /* Retain the native popover's accessible name without sizing the row to its text and chevron. */
+    .st-key-chart_toolbar button[aria-haspopup="dialog"] > div{
+      position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+    }
+    /* Same circle, question mark, and stroke as the sidebar's Metric help icon. */
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]::before{
+      content:"";width:20px;height:20px;background:currentColor;
+      mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01'/%3E%3C/svg%3E") center/contain no-repeat
+    }
     @media (width < 1650px) {
       /* Leave room for Streamlit's fixed menu when the chart scrolls to the top. */
       .st-key-chart_toolbar > :last-child{margin-inline-end:3rem}
@@ -1945,13 +1984,13 @@ if not info.empty:
     st.html(Path(__file__).with_name("explorer_toolbar.css"))
 
 with st.sidebar.container(key="game_controls", gap="small"):
-    st.html('<h2 class="op-side-heading">Game Explorer</h2>')
+    sidebar.explorer_heading(len(picked))
     options = sorted((appid for appid in shown if appid not in picked),
                      key=lambda appid: names[appid].casefold())
     toolbar = (st.container(key="explorer_toolbar", horizontal=True, wrap=False, gap="xsmall",
                             vertical_alignment="center") if not info.empty else nullcontext())
     with toolbar:
-        picker = st.popover("Select games", key="game_picker", width="stretch", wrap=False,
+        picker = st.popover("Add games", icon=":material/search:", key="game_picker", width="stretch", wrap=False,
                             disabled=len(picked) >= MAX_GAMES, on_change="rerun")
         if picker.open and len(picked) < MAX_GAMES:
             if options:
@@ -2086,7 +2125,7 @@ with st.container(border=True, key="chart_box"):
     with st.container(key="chart_toolbar", horizontal=True, wrap=False, gap="xsmall"):
         if layout == "One chart" and endpoints is None:
             st.html('<p class="op-ab-hint">Drag across the chart to compare two points in time.</p>')
-        with st.popover("Info", type="tertiary", help="What do the stages mean?"):
+        with st.popover("What do the stages mean?", type="tertiary", width=42, help="What do the stages mean?"):
             st.markdown(DEFINITIONS)
     if endpoints is not None:
         result = compare_activity(selected, ids, axis, endpoints, units, curve)

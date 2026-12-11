@@ -245,7 +245,7 @@ def test_dashboard_is_still_the_first_tab():
     at = AppTest.from_file(APP_FILE, default_timeout=180).run()
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
-    assert any(node.proto.popover.label == "Select games" for node in at.sidebar.get("popover"))
+    assert any(node.proto.popover.label == "Add games" for node in at.sidebar.get("popover"))
     assert {group.key for group in at.button_group} == {"units", "axis", "curve"}
 
 
