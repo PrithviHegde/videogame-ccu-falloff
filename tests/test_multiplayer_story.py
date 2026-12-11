@@ -359,12 +359,16 @@ def test_production_observation_windows_and_fixed_p3_selection():
         figures = [json.loads(node.proto.spec) for node in at.get("plotly_chart")]
         comparison, pubg = figures[-2:]
         assert {line["name"] for line in comparison["data"]} == {"PUBG","H1Z1","New World"}
-        assert [max(line["x"]) for line in comparison["data"][::2]] == [106,112,61]
-        assert all(line["x"][0] == 36 for line in comparison["data"][::2])
+        lines = [trace for trace in comparison["data"] if trace["mode"] == "lines"]
+        assert [max(line["x"]) for line in lines] == [106,112,61]
+        assert all(line["x"][0] == 36 for line in lines)
         assert len(pubg["layout"]["annotations"]) == 10
     focused = comparison
     control = at.button_group(key="mp_observation_window")
     assert control.value == AFTER
+    assert control.proto.label == "Post-peak observation window"
+    assert any('class="mp-rolling-key">Trailing 12-month average' in node.proto.body
+               for node in at.get("html"))
     control.set_value(FULL).run()
     full = json.loads(at.get("plotly_chart")[-2].proto.spec)
     assert full["layout"]["xaxis"]["range"][0] == 0
@@ -373,10 +377,25 @@ def test_production_observation_windows_and_fixed_p3_selection():
     assert full["layout"]["yaxis"]["range"][1] > focused["layout"]["yaxis"]["range"][1]
     shade, guide = full["layout"]["shapes"]
     assert (shade["x0"], shade["x1"], guide["x0"], guide["line"]["dash"]) == (0, 36, 36, "dash")
-    for context, focus in zip(full["data"][::2], focused["data"][::2], strict=True):
+    assert any(item["text"] == "First 36 months" for item in full["layout"]["annotations"])
+    full_lines, focused_lines = (
+        [trace for trace in figure["data"] if trace["mode"] == "lines"] for figure in (full, focused)
+    )
+    for context, focus in zip(full_lines, focused_lines, strict=True):
+        assert context["line"]["dash"] == focus["line"]["dash"] == "dash"
         assert context["y"][:12] == [None] * 12 and context["y"][12] is not None
         assert context["x"][36:] == focus["x"]
         assert context["y"][36:] == focus["y"]
+    for figure in (full, focused):
+        assert figure["layout"]["yaxis"]["title"]["text"] == "12-month average (% of peak)"
+        markers = [trace for trace in figure["data"] if trace["mode"] == "markers"]
+        assert [trace["marker"]["symbol"] for trace in markers] == ["circle"] * 3 + ["circle-open"]
+        low = markers[-1]
+        assert low["x"] == [47]
+        assert "Dec 2021" in low["hovertemplate"] and "177,918.28 CCU" in low["hovertemplate"]
+        label = next(item for item in figure["layout"]["annotations"] if "Post-peak low" in item["text"])
+        assert (label["x"], label["y"], label["showarrow"]) == (47, low["y"][0], False)
+        assert label["xanchor"] == label["align"] == "center"
     at.button_group(key="mp_relative_threshold").set_value(50).run()
     assert at.button_group(key="mp_observation_window").value == FULL
     at.button_group(key="story").set_value("singleplayer").run()

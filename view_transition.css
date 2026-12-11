@@ -1,0 +1,48 @@
+/* Only the primary view tabs drive sidebar and loading visibility. */
+[data-testid="stApp"]:has(.st-key-view [role="tab"]:nth-child(2)[aria-selected="true"])
+  :is([data-testid="stSidebar"], [data-testid="stExpandSidebarButton"]) {
+  display: none;
+}
+
+[data-testid="stElementContainer"]:has([data-op-view-ready]) {
+  display: none;
+}
+
+.st-key-view {
+  position: relative;
+}
+
+.st-key-view[data-op-view-pending] [role="tabpanel"],
+[data-testid="stApp"]:has(.st-key-view[data-op-view-pending="dashboard"]) [data-testid="stSidebar"],
+[data-st-overlay-root][data-op-outgoing-overlay]:not(#stFloatingOverlayPortal) {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Show the skeleton for slower switches. Completed renders never wait for it. */
+.st-key-view[data-op-view-pending]::after {
+  content: "";
+  position: absolute;
+  inset: 3.75rem 0 auto;
+  height: clamp(180px, 38vh, 350px);
+  border-radius: .45rem;
+  background:
+    linear-gradient(#304355, #304355) 0 0 / min(36%, 18rem) 1.35rem no-repeat,
+    linear-gradient(#283b4e, #283b4e) 0 2.2rem / min(54%, 26rem) .7rem no-repeat,
+    linear-gradient(#223243, #223243) 0 4.2rem / 100% calc(100% - 4.2rem) no-repeat;
+  opacity: 0;
+  animation: op-show-skeleton 120ms ease-out 140ms forwards;
+  pointer-events: none;
+}
+
+@keyframes op-show-skeleton {
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-key-view[data-op-view-pending]::after {
+    animation-timing-function: step-end;
+    animation-duration: 1ms;
+  }
+}

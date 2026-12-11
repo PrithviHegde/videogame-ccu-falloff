@@ -460,6 +460,7 @@ def story_after_peak(histories, plot):
         threshold = st.segmented_control(
             "Activity threshold (% of historical peak)", [25, 50, 75], default=50, required=True,
             format_func=lambda value: f"{value}%", key="mp_relative_threshold", width="stretch",
+            persist_state="session",
         )
     st.caption("Each segment represents one month after the historical peak, read clockwise from the top. "
                "The center shows the share of months meeting the selected threshold.")
