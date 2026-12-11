@@ -405,6 +405,19 @@ def test_story_shows_peak_flag_highlights():
     assert "⚑ Marvel Rivals — Season 2" in md
 
 
+def test_story_conclusion_renders_only_when_configured():
+    at = story_tab()                                  # Story 1: no conclusion configured
+    assert not any(">Conclusion</div>" in s for s in sections(at))
+    assert len(sections(at)) == 5
+
+    at.button_group(key="story").set_value("free").run()   # Story 5: conclusion configured
+    assert_healthy(at)
+    free_sections = sections(at)
+    assert len(free_sections) == 6
+    assert ">Conclusion</div>" in free_sections[-1]
+    assert "Free entry opens the door to massive crowds" in page_text(at)
+
+
 def test_clicking_a_game_on_a_story_chart_focuses_it():
     import json
 

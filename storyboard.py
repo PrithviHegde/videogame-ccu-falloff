@@ -574,10 +574,17 @@ def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
         st.plotly_chart(fig, width="stretch", config=CHART_CONFIG, key=key)
 
 
+def conclusion_slide(story: Story) -> Slide:
+    return Slide(story.conclusion_title.strip() or "Conclusion", [], story.conclusion.strip())
+
+
 def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
     """The whole story as one scrolling article: each section (a former page) is
     its heading, its chart(s), then its writeup, one after another."""
-    for n, build in enumerate(builders):
+    all_builders = list(builders)
+    if story.conclusion and story.conclusion.strip():
+        all_builders.append(lambda: conclusion_slide(story))
+    for n, build in enumerate(all_builders):
         slide = build()
         with st.container(key=f"section_{story.id}_{n}"):
             st.markdown(f'<div class="op-section">{escape(slide.title)}</div>',

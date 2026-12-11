@@ -12,6 +12,9 @@ Story kinds:
            with the events from data/story_events.csv marked on its curve
   MONTHLY  explores long-term multiplayer activity using monthly SteamCharts data
   SOON     a placeholder page, until the story has a definition
+
+Any story can optionally set `conclusion="..."` (and `conclusion_title="..."`,
+defaulting to "Conclusion") to append a closing takeaway section at the bottom.
 """
 from __future__ import annotations
 
@@ -31,6 +34,8 @@ class Story:
     kind: str
     games: dict[int, str] = field(default_factory=dict)
     log_games: frozenset = frozenset()   # HISTORY: games whose chart opens on a log scale
+    conclusion: str = ""                 # optional closing section at the bottom of the article
+    conclusion_title: str = "Conclusion"
 
 
 STORIES = [
@@ -101,11 +106,24 @@ STORIES = [
         kind=RANKING,
         games={
             2767030: "Marvel Rivals",
-            1172470: "Apex Legends",
             1599340: "Lost Ark",
             2074920: "The First Descendant",
             2139460: "Once Human",
             2429640: "Throne and Liberty",
         },
+        conclusion=(
+            "Removing the upfront price tag invites huge launch-week curiosity: **Lost Ark** "
+            "cleared 1.3 million concurrent players and newer releases like **Throne and Liberty**, "
+            "**The First Descendant**, and **Once Human** each drew over 230,000, but zero "
+            "financial commitment also makes walking away effortless. With no purchase cost "
+            "anchoring players in, four of these five free-to-play launches shed 66% to 80% of "
+            "their peak crowd within two to three months as casual samplers moved on.\n\n"
+            "What separates lasting free-to-play titles from brief launch spikes is live-service "
+            "momentum after week one. Unlike the other four launches, **Marvel Rivals** used major "
+            "season drops to surge past its initial release high before settling near 147,000 "
+            "daily peak players. Free entry opens the door to massive crowds, but regular content "
+            "updates decide how many stay."
+
+        ),
     ),
 ]
