@@ -87,6 +87,10 @@ DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
 # Categorical colors shared by the dashboard and Storyboard.
 PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
 MAX_GAMES = len(PALETTE)
+# The sidebar's "Launch price and game type are draft fields" warning. Off for the
+# presentation (Dec 10, 2026): the values are mostly checked, though the CSV's
+# "Looks Good?" column isn't filled in yet. Set to True to show it again.
+SHOW_DRAFT_WARNING = False
 STEAM_CAPSULE_ROOT = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps"
 # Current small capsule paths from Steam's Store metadata where the default URL
 # is missing or doesn't contain the current artwork.
@@ -2044,7 +2048,8 @@ with st.sidebar.container(key="game_controls", gap="small"):
                          format_func=lambda t: t if t == ANY_TYPE else f"{t} ({type_counts[t]})",
                          help="The game's main way to play, checked by the team. "
                               "Games that are both count in either.")
-            sidebar.show_filter_warning(int(sub["reviewed"].sum()), len(sub))
+            if SHOW_DRAFT_WARNING:
+                sidebar.show_filter_warning(int(sub["reviewed"].sum()), len(sub))
 
         if any(changed.values()):
             values = {
