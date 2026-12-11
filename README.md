@@ -18,7 +18,7 @@ An interactive look at the first 180 days after release for well-known Steam gam
 - **Picking games and filters.** Search for games above the chart. The filters in the left panel (launch price, release year, genre, game type, publisher) narrow that list, and when you pick games they move to frame them, so the list shows similar games: picking Elden Ring suggests the other single-player RPGs from 2020–2024. A red dot marks any filter that's in use; *Clear filters* shows every game again.
 - **Data Story tab.** Choose one of five scrolling articles with charts and writeups.
   1. **Singleplayer Top 5** compares launch size, falloff, and where each game settles.
-  2. **What Makes Multiplayer Games Last?** explores long-term player activity across five multiplayer games.
+  2. **Beyond the Peak** explores long-term player activity across five multiplayer games.
   3. **Peaks + Falloffs** follows the full Steam histories of five games, marks major events on their curves, and compares each game against its best month.
   4. **Friendslop** compares the first 180 days of five co-op games.
   5. **Free Games Falloff** compares launch and falloff patterns for free-to-play games.
@@ -90,6 +90,7 @@ before publishing the snapshot.
 - **Games waiting for data:** Hogwarts Legacy, PUBG: Battlegrounds, Counter-Strike 2 and Battlefield 6 are already in `GAMES` in `build_launch_data.py`. Download their SteamDB exports (the steps below) and run `python build_launch_data.py`, then `python build_game_info.py`. Counter-Strike 2 starts on its 2023-09-27 launch, not the 2012 date on the shared Steam page.
 - **Events (story 3, Peaks + Falloffs):** one row per event in `data/story_events.csv`, drawn as a ⚑ flag on the game's chart (like the peak flags in stories 1 and 2) and listed under "Key moments" in its writeup: `appid`, `date` (`2022-03-17`), `type` (`Update`, `DLC`, `Edition`, `Mods`, `Sale`, `Media` or `Event`), `title`, `caption` (the 1–4 word flag label), `reason` (one short line for the hover box and the writeup; it must fit in two lines of 64 characters), `source` (a link), `notes`, and **Looks Good?** once someone has checked the date against the source. Only add events that clearly matter to the story: big expansions, new editions, launches, outside moments like a TV show. Leave out patches and minor updates; the writeup's trend points can mention smaller events without a flag.
 - **Peak flags (`data/peak_annotations.csv`):** adds compact `⚑ Label` flags above notable player spikes across both Data Story and Interactive charts, with hover explanations and mentions in the story writeups. Only rows marked `isHumanVerified=True` are shown on the UI (see *Creating and evaluating peak flags* below).
+- **Story conclusions (`stories.py`):** set `conclusion="..."` (and optional `conclusion_title="..."`, defaulting to `"Conclusion"`) on any `Story` in `stories.py` to append a closing takeaway section at the bottom of its article; leave `conclusion` blank to omit it.
 - **A new story:** add a `Story` to `STORIES` in `stories.py`. `RANKING` compares launch and falloff, `HISTORY` uses the full-history dataset and events file, `MONTHLY` renders the multiplayer longevity analysis, and `SOON` is a placeholder.
 
 ## Deep-dive data

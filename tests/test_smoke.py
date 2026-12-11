@@ -14,7 +14,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from conftest import send_chart_event
+from conftest import send_chart_event, switch_primary_tab
 import dashboard_sidebar
 
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
@@ -117,6 +117,47 @@ def test_default_view_one_game_180_days():
     cards = " ".join(m.value for m in at.markdown)
     for stage in ("Launch", "Falloff", "Settled"):   # single-game stage cards
         assert stage in cards
+
+
+def test_multiplayer_story_games_are_selectable_in_dashboard():
+    at = open_app()
+    games = {570: "Dota 2", 433850: "H1Z1 / Z1 Battle Royale", 1063730: "New World"}
+    assert at.session_state["games"] == [ELDEN]
+    for appid, name in games.items():
+        at.button(key="clear_games").click().run()
+        open_game_picker(at)
+        at.text_input(key="game_query").set_value(name.split(" / ")[0]).run()
+        assert name in game_options(at)
+        at.button(key=f"add_game_{appid}").click().run()
+        assert at.session_state["games"] == [appid]
+        at.button_group(key="axis").set_value("Calendar date").run()
+        assert_healthy(at)
+        assert list(line_colors(chart_specs(at)[0])) == [name]
+
+    at.button(key="clear_games").click().run()
+    open_game_picker(at)
+    at.text_input(key="game_query").set_value("").run()
+    group = [730, 578080, *games]
+    for appid in group:
+        at.button(key=f"add_game_{appid}").click().run()
+    assert at.session_state["games"] == group
+    assert_calendar_unavailable(at)
+    at.button_group(key="units").set_value("Players")
+    at.button_group(key="curve").set_value("Daily peak").run()
+    drag_comparison(at, 14, 30)
+    assert_healthy(at)
+    summary = next(node.proto.body for node in at.get("html") if COMPARISON_TABLE in node.proto.body)
+    assert all(name in summary for name in games.values())
+
+    at.button_group(key="layout").set_value("Side by side")
+    at.button_group(key="units").set_value("% of peak")
+    at.button_group(key="curve").set_value("7-day average").run()
+    assert_healthy(at)
+    assert set(games.values()) <= line_colors(chart_specs(at)[0]).keys()
+    at.selectbox(key="f_genre").set_value("Strategy")
+    at.slider(key="f_year").set_value((2013, 2013))
+    at.slider(key="f_price").set_value((0, 0)).run()
+    assert list(line_colors(chart_specs(at)[0])) == ["Dota 2"]
 
 
 def test_comparing_all_games_both_layouts():
@@ -539,19 +580,25 @@ def test_dashboard_settings_survive_a_story_tab_visit(games):
     if len(games) > 1:
         at.button_group(key="layout").set_value("Side by side")
     at.run()
+    if games:
+        open_game_picker(at)
+        assert game_picker(at).open
 
-    at.session_state["view"] = "Data Story"
-    at.run()
+    switch_primary_tab(at, "Data Story")
     assert_healthy(at)
     assert at.button_group(key="story")
     assert not at.sidebar.children
     at.run()  # Staying in Data Story for another rerun also keeps the dashboard state.
 
-    at.session_state["view"] = "Interactive"
-    at.run()
+    switch_primary_tab(at, "Interactive")
     assert_healthy(at)
     assert at.session_state["games"] == games
     assert not at.session_state["game_picker"]
+    if games:
+        open_game_picker(at)
+        assert game_picker(at).open
+        assert at.text_input(key="game_query")
+        assert not any("data-guide-picker data-games=" in node.proto.body for node in at.sidebar.get("html"))
     assert [button.key for button in at.sidebar.button if button.key.startswith("remove_game_")] == [
         f"remove_game_{appid}" for appid in games
     ]

@@ -574,10 +574,17 @@ def show_chart(lib: Any, fig: go.Figure, key: str, focus_key: str) -> None:
         st.plotly_chart(fig, width="stretch", config=CHART_CONFIG, key=key)
 
 
+def conclusion_slide(story: Story) -> Slide:
+    return Slide(story.conclusion_title.strip() or "Conclusion", [], story.conclusion.strip())
+
+
 def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
     """The whole story as one scrolling article: each section (a former page) is
     its heading, its chart(s), then its writeup, one after another."""
-    for n, build in enumerate(builders):
+    all_builders = list(builders)
+    if story.conclusion and story.conclusion.strip():
+        all_builders.append(lambda: conclusion_slide(story))
+    for n, build in enumerate(all_builders):
         slide = build()
         with st.container(key=f"section_{story.id}_{n}"):
             st.markdown(f'<div class="op-section">{escape(slide.title)}</div>',
@@ -587,7 +594,8 @@ def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = N
                 continue
             if slide.scale:
                 st.segmented_control("Scale", [LINEAR, LOG], default=slide.scale[1], required=True,
-                                     key=slide.scale[0], help="Log spaces the heights by ratio, so a "
+                                     key=slide.scale[0], persist_state="session",
+                                     help="Log spaces the heights by ratio, so a "
                                      "climb from 1,000 to 10,000 looks as big as 10,000 to 100,000.")
             for k, fig in enumerate(slide.figs):
                 show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")

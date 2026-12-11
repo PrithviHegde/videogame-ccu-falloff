@@ -35,3 +35,11 @@ def send_chart_event(at, event: str, value, *, chart_index: int = 0) -> None:
     widgets.widgets.add(id=f"$$STREAMLIT_INTERNAL_KEY_{chart.id}__events",
                         json_trigger_value=json.dumps([{"event": event, "value": value}]))
     at._run(widgets)
+
+
+def switch_primary_tab(at, label: str) -> None:
+    """Send a native tab event so Streamlit runs its on-change callback."""
+    tab_id = at.get("tab_container")[0].proto.tab_container.id
+    widgets = at._tree.get_widget_states()
+    widgets.widgets.add(id=tab_id, string_value=label)
+    at._run(widgets)

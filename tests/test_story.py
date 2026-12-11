@@ -245,6 +245,8 @@ def test_dashboard_is_still_the_first_tab():
     at = AppTest.from_file(APP_FILE, default_timeout=180).run()
     assert_healthy(at)
     assert [t.label for t in at.tabs] == ["Interactive", "Data Story"]
+    assert any('class="op-hero"' in node.value for node in at.tabs[0].markdown)
+    assert not at.tabs[1].children
     assert any(node.proto.popover.label == "Add games" for node in at.sidebar.get("popover"))
     assert {group.key for group in at.button_group} == {"units", "axis", "curve"}
 
@@ -254,6 +256,8 @@ def test_story_tab_shows_a_story_and_hides_the_dashboard():
     assert_healthy(at)
     assert [group.key for group in at.button_group] == ["story"]
     assert at.button_group(key="story").value == STORIES[0].id
+    assert not at.tabs[0].children
+    assert any('class="op-name"' in node.value for node in at.tabs[1].markdown)
     assert not at.sidebar.children
 
 
@@ -289,7 +293,9 @@ def test_story_navigation_keeps_selection_on_rerun_and_tab_switch():
     at.run()
     assert_healthy(at)
     assert at.button_group(key="story").value == "multiplayer_longevity"
-    assert any('class="op-name">What Makes Multiplayer Games Last?' in node.value for node in at.markdown)
+    assert any('class="op-name">Beyond the Peak</div>' in node.value for node in at.markdown)
+    assert "The Long-Term Journey of Multiplayer Games" in page_text(at)
+    at.button_group(key="mp_relative_threshold").set_value(75).run()
     at.query_params["view"] = "Interactive"
     at.session_state["view"] = "Interactive"
     at.run()
@@ -300,10 +306,11 @@ def test_story_navigation_keeps_selection_on_rerun_and_tab_switch():
     at.run()
     assert_healthy(at)
     assert at.button_group(key="story").value == "multiplayer_longevity"
+    assert at.button_group(key="mp_relative_threshold").value == 75
 
 
 @pytest.mark.parametrize(("previous_id", "current_id", "title"), [
-    ("multiplayer", "multiplayer_longevity", "What Makes Multiplayer Games Last?"),
+    ("multiplayer", "multiplayer_longevity", "Beyond the Peak"),
     ("updates", "peaks", "Peaks and falloffs: five long stories"),
 ])
 def test_old_story_selection_opens_its_replacement(previous_id, current_id, title):
@@ -396,6 +403,19 @@ def test_story_shows_peak_flag_highlights():
     md = " ".join(m.value for m in at.markdown)
     assert "⚑ Marvel Rivals — Season 1" in md
     assert "⚑ Marvel Rivals — Season 2" in md
+
+
+def test_story_conclusion_renders_only_when_configured():
+    at = story_tab()                                  # Story 1: no conclusion configured
+    assert not any(">Conclusion</div>" in s for s in sections(at))
+    assert len(sections(at)) == 5
+
+    at.button_group(key="story").set_value("free").run()   # Story 5: conclusion configured
+    assert_healthy(at)
+    free_sections = sections(at)
+    assert len(free_sections) == 6
+    assert ">Conclusion</div>" in free_sections[-1]
+    assert "Free entry opens the door to massive crowds" in page_text(at)
 
 
 def test_clicking_a_game_on_a_story_chart_focuses_it():
