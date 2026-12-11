@@ -685,7 +685,9 @@ def x_range(data: pd.DataFrame, ids: list[int], axis: str, days: int):
         sel = data.loc[data["appid"].isin(ids)]
         start = sel.loc[sel["day"].eq(0), "date"].min()
         end = sel.loc[sel["day"].eq(days - 1), "date"].max()
-        return [start - pd.Timedelta(3, unit="D"), end + pd.Timedelta(3, unit="D")]
+        # Same padding as the days axis ([-1, days]): one day before day 0 and one
+        # after the last day, so switching axes doesn't resize the curve.
+        return [start - pd.Timedelta(1, unit="D"), end + pd.Timedelta(1, unit="D")]
     return [-1, days]
 
 
