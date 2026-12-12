@@ -330,7 +330,7 @@ def test_option_counts_use_the_other_filters(app, info):
 
 def test_dashboard_game_colors_reuse_available_palette_slots(app):
     ids = list(range(10, 18))
-    palette = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
+    palette = app.PALETTE
     original = app.assign_game_colors(ids, {})
     assert original == dict(zip(ids, palette))
 

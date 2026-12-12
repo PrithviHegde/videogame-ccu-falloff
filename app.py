@@ -57,7 +57,7 @@ MAX_DAYS = 180           # data loaded and plotted; the slider zooms within it
 MIN_DAYS = 14
 SMOOTH_DAYS = 7          # rolling average that evens out weekend bumps
 CHART_HEIGHT = "clamp(400px, min(50dvh, var(--op-chart-available, 100dvh)), 680px)"
-STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
+STRIP_ROW = 38            # px per game in the stage bars under a multi-game chart (fits 2 lines of 15 px names)
 STRIP_ROW_MANY = 26       # ... with more than STRIP_FULL_ROWS games, so the page still fits
 STRIP_FULL_ROWS = 4
 PANEL_MIN_HEIGHT = 350   # minimum chart height per row of small multiples
@@ -66,9 +66,10 @@ PANEL_STACK_WIDTH = 580
 STAGE_COMPACT_WIDTH = 500
 STAGE_COMPACT_MARGIN = 113
 STAGE_LABEL_MIN_MARGIN = 96
-STAGE_LABEL_MAX_MARGIN = 216
+STAGE_LABEL_MAX_MARGIN = 200   # long names wrap to two lines before they squeeze the chart
 STAGE_LABEL_EXTRA_SPACE = 28  # stage icon and space between label and bar
-STAGE_LABEL_CHAR_WIDTH = 7   # conservative estimate at the 12 px tick font
+STAGE_LABEL_FONT_SIZE = 15   # game names beside the stage bars (were 12 px: too small)
+STAGE_LABEL_CHAR_WIDTH = 8   # average character width at that font size (Figtree)
 PANEL_NAMES = {72850: "Skyrim", 2623190: "Oblivion Remastered"}
 TAIL_DAYS = 30           # the settled level is the average of the last 30 days
 LAUNCH_WEEK = 7          # "launch week" = days 0-6
@@ -79,14 +80,22 @@ MIN_FALLOFF_PCT = 25     # smaller drops after the top are not called a falloff
 # Steam's store colors. Text and grid on the navy background:
 INK = "#c7d5e0"          # Steam's body text
 MUTED = "#8f98a0"        # Steam's secondary text
-GRID = "#24364a"
+TICK = "#aab7c4"         # axis tick labels: ~7:1 contrast on the navy background (MUTED is ~5:1)
+GRID = "#29313b"
 HEADING = "#ffffff"
-PANEL = "#16202d"        # Steam's content panels
+PANEL = "#151a21"        # Steam's content panels
 FONT = "Figtree, Arial, sans-serif"
 DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
 # Categorical colors shared by the dashboard and Storyboard.
-PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
+# Same 8 validated colors, reordered (Dec 11, 2026): teal first, so the default
+# game's line doesn't match the interface or blend into a stage band (blue growth,
+# orange falloff, tan settled); blue is third.
+PALETTE = ["#00a888", "#e76624", "#1a9fff", "#e24d8b", "#d28e05", "#9887ef", "#5ba32b", "#eb6263"]
 MAX_GAMES = len(PALETTE)
+# The sidebar's "Launch price and game type are draft fields" warning. Off for the
+# presentation (Dec 10, 2026): the values are mostly checked, though the CSV's
+# "Looks Good?" column isn't filled in yet. Set to True to show it again.
+SHOW_DRAFT_WARNING = False
 STEAM_CAPSULE_ROOT = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps"
 # Current small capsule paths from Steam's Store metadata where the default URL
 # is missing or doesn't contain the current artwork.
@@ -119,30 +128,36 @@ st.markdown(
     """
     <style>
     [data-testid="stApp"]{color:#c7d5e0;
-      background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(62,126,167,.28) 0%, rgba(27,40,56,0) 70%), #1b2838}
+      background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(120,138,158,.13) 0%, rgba(26,32,41,0) 70%), #1a2029}
     [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
     /* The chart comes first: narrow side padding (Streamlit's is ~5rem) and a wide cap. */
     .block-container{max-width:1400px;padding:1.4rem 2rem 1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
     .block-container:has(.op-hero){
-      --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
+      --op-panel-bg:#151a21;--op-panel-border:#2e3742;--op-panel-radius:.5rem;
       --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24);
       --op-hero-gap:14px
     }
     .block-container:has(.op-hero) > [data-testid="stVerticalBlock"]{gap:.65rem}
     h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
     div[data-testid="stVerticalBlockBorderWrapper"]{
-      background:#16202d;border:1px solid rgba(255,255,255,.06)!important;
+      background:#151a21;border:1px solid rgba(255,255,255,.06)!important;
       border-radius:4px!important;box-shadow:0 1px 0 rgba(0,0,0,.25)
     }
     [data-testid="stCaptionContainer"] p{color:#8f98a0;font-size:.92rem}
-    /* Streamlit's top toolbar (Deploy, menu) is a transparent strip across the top
-       60px; it swallowed clicks on the tab labels. Let clicks through its empty part. */
-    [data-testid="stToolbar"]{pointer-events:none}
+    /* Streamlit's header strip (with its toolbar: Deploy, the ⋮ menu) is invisible
+       but sits on top of the page: anything scrolled under it, such as the story
+       cards, stopped taking clicks. Let clicks through, except on its own buttons. */
+    [data-testid="stHeader"],[data-testid="stToolbar"]{pointer-events:none}
+    [data-testid="stHeader"] button,[data-testid="stHeader"] a,
+    [data-testid="stHeader"] [role="button"],
     [data-testid="stToolbar"] button,[data-testid="stToolbar"] a,
     [data-testid="stToolbar"] [role="button"]{pointer-events:auto}
+    /* The sidebar's « (collapse) button: centered over the filter button below it,
+       instead of ~12 px to its left. */
+    [data-testid="stSidebarCollapseButton"]{transform:translateX(12px)}
     .op-mast{display:flex;align-items:center;gap:12px;padding:0 0 10px;margin-bottom:0;
-      border-bottom:1px solid #2a3f55}
+      border-bottom:1px solid #2e3742}
     .op-logo{width:38px;height:38px;flex:none}
     .op-word{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.75rem;font-weight:700;
       letter-spacing:.06em;text-transform:uppercase;color:#ffffff;line-height:1}
@@ -157,7 +172,7 @@ st.markdown(
       font-weight:700;letter-spacing:.005em;line-height:1.15}
     /* Data Story: each story is one article; sections are separated by a rule. */
     .op-section{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.75rem;color:#ffffff;
-      font-weight:700;line-height:1.15;border-top:1px solid #2a3f55;padding-top:1.4rem;margin-top:1.2rem}
+      font-weight:700;line-height:1.15;border-top:1px solid #2e3742;padding-top:1.4rem;margin-top:1.2rem}
     [data-testid="stMarkdownContainer"]:has(> .op-section){margin-bottom:0!important}
     [data-testid="stWidgetLabel"] p,[data-testid="stWidgetLabel"] label{font-size:1rem!important;
       color:#c7d5e0!important}
@@ -174,16 +189,16 @@ st.markdown(
     .op-axis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     .op-axis-options label{
       position:relative;display:grid;place-items:center;
-      border:1px solid #2a3f55;background:#1b2838
+      border:1px solid #2e3742;background:#1a2029
     }
     .op-axis-options label:first-child{border-radius:4px 0 0 4px}
     .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
     .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
     .op-axis-options label:has(input:checked){
-      border-color:#1a9fff;background:rgba(26,159,255,.1)
+      border-color:#dce5ee;background:rgba(220,229,238,.08)
     }
     .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
-    .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
+    .op-axis-options label:has(input:focus-visible){outline:2px solid #dce5ee;outline-offset:2px}
     .op-axis-note{margin:.25rem 0 0;color:#8f98a0;font-size:.85rem;line-height:1.3}
     .st-key-chart_box .st-key-strip{margin-top:-.75rem}
     .op-stages{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
@@ -215,17 +230,17 @@ st.markdown(
       color:#a7b3bf;font-size:.82rem}
     .op-ab-help{position:relative}
     .op-ab-help summary{display:grid;place-items:center;list-style:none;width:20px;height:20px;
-      border:1px solid #53687d;border-radius:50%;color:#c7d5e0;cursor:pointer}
+      border:1px solid #56606b;border-radius:50%;color:#c7d5e0;cursor:pointer}
     .op-ab-help summary::-webkit-details-marker{display:none}
     .op-ab-tooltip{position:absolute;z-index:2;inset-inline-end:0;top:calc(100% + 4px);
-      width:min(16rem,70vw);padding:7px 9px;background:#16202d;border:1px solid #53687d;
+      width:min(16rem,70vw);padding:7px 9px;background:#151a21;border:1px solid #56606b;
       border-radius:6px;box-shadow:var(--op-panel-shadow);color:#c7d5e0;line-height:1.4}
     .op-ab-hint{margin:5px 0 0;color:#a7b3bf;font-size:.82rem;line-height:1.3}
     .op-ab-table-wrap{overflow-x:auto}
     .op-ab-results{width:100%;border-collapse:collapse;color:#b9c8d6;font-size:.87rem;
       line-height:1.35;font-variant-numeric:tabular-nums}
     .op-ab-results th,.op-ab-results td{
-      padding:4px clamp(.3rem,1vw,.65rem);border-bottom:1px solid #2a3f55;
+      padding:4px clamp(.3rem,1vw,.65rem);border-bottom:1px solid #2e3742;
       text-align:right;white-space:nowrap
     }
     .op-ab-results th{font-weight:600}
@@ -239,9 +254,9 @@ st.markdown(
     section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
-    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2a3f55}
+    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2e3742}
     /* Tabs styled like Steam's store navigation. */
-    [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2a3f55}
+    [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2e3742}
     [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
       text-transform:uppercase;letter-spacing:.08em;font-size:.95rem!important;font-weight:700}
     [data-testid="stTabs"] [role="tab"]{color:#8f98a0;padding:0 14px 6px}
@@ -679,14 +694,16 @@ def x_range(data: pd.DataFrame, ids: list[int], axis: str, days: int):
         sel = data.loc[data["appid"].isin(ids)]
         start = sel.loc[sel["day"].eq(0), "date"].min()
         end = sel.loc[sel["day"].eq(days - 1), "date"].max()
-        return [start - pd.Timedelta(3, unit="D"), end + pd.Timedelta(3, unit="D")]
+        # Same padding as the days axis ([-1, days]): one day before day 0 and one
+        # after the last day, so switching axes doesn't resize the curve.
+        return [start - pd.Timedelta(1, unit="D"), end + pd.Timedelta(1, unit="D")]
     return [-1, days]
 
 
 def style_axes(fig: go.Figure, units: str, **where) -> None:
     fig.update_xaxes(showline=True, linecolor=GRID, gridcolor=GRID, zeroline=False,
-                     tickfont=dict(color=MUTED, size=13), **where)
-    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED, size=13),
+                     tickfont=dict(color=TICK, size=14), **where)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=TICK, size=14),
                      rangemode="tozero", ticksuffix="%" if units == PCT else "",
                      range=[0, 105] if units == PCT else None, **where)
 
@@ -743,7 +760,7 @@ def label_comparison_zoom(fig: go.Figure, endpoints: tuple[int | date, int | dat
             xanchor=anchor, xshift=4 if anchor == "left" else -4,
             yanchor="top", yshift=-4,
             bgcolor="rgba(22,32,45,.85)", borderpad=1, showarrow=False,
-            font=dict(color=COMPARISON_INK, size=12, weight=600),
+            font=dict(color=COMPARISON_INK, size=13, weight=600),
         )
 
 
@@ -776,8 +793,9 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         margin=dict(l=10, r=10, t=12, b=6), height=height, hovermode="closest",
         # Light hover card with dark text, like Steam's game hover cards.
         hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                        font=dict(color="#1b2838", family=FONT, size=14)),
-        legend=dict(orientation="h", y=-0.15, x=0, title=""),
+                        font=dict(color="#1a2029", family=FONT, size=14)),
+        # Legends in one place on every chart: top left, above the plot.
+        legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", title=""),
         # No transition animation: when a game is added, the chart changes size and
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
@@ -1050,10 +1068,14 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
     fig.update_yaxes(showgrid=False, zeroline=False, automargin=False,
-                     tickfont=dict(color=INK, size=12 if labels is not None else 14))
+                     tickfont=dict(color=INK, size=STAGE_LABEL_FONT_SIZE if labels is not None else 14))
     fig.update_xaxes(showgrid=False, showline=True, linecolor=GRID, zeroline=False,
-                     tickfont=dict(color=MUTED, size=13), range=x_range(data, ids, SINCE_RELEASE, days),
+                     tickfont=dict(color=TICK, size=14), range=x_range(data, ids, SINCE_RELEASE, days),
                      title=SINCE_RELEASE)
+    # The bars are for clicking, not dragging: with chart clicks on, Streamlit
+    # switches dragging to "pan", which slid the bars out of view.
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
     return fig
 
 
@@ -1137,10 +1159,10 @@ def add_peak_flags(fig: go.Figure, game: pd.DataFrame, game_peaks: pd.DataFrame 
             showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor=flag_stroke,
             ax=0, ay=ay, xanchor=xanchor, yanchor="bottom",
             bgcolor=tint(flag_fill, .62), bordercolor=flag_stroke, borderwidth=1.5, borderpad=4,
-            font=dict(size=12, color=HEADING, family=FONT),
+            font=dict(size=13, color=HEADING, family=FONT),
             hovertext=tip,
             hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                            font=dict(color="#1b2838", family=FONT, size=13)),
+                            font=dict(color="#1a2029", family=FONT, size=13)),
         )
         added = True
     return added
@@ -1194,11 +1216,14 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
     `clickable` makes the lines and the background report clicks (see on_focus)."""
     single = len(ids) == 1
     strip = left is not None
-    legend = not single and not strip
+    # With several games, a legend names each line (top left, above the chart);
+    # clicking a name focuses that game. Full names, on one line each. The
+    # dashboard names its games in a title above the chart instead (chart_title).
+    legend = not single and not dashboard
     fig = go.Figure()
     # The focused game is drawn last, so it's on top; legendrank keeps the legend order.
     for appid in sorted(ids, key=lambda a: a == focus):
-        legend_name = "<br>".join(map(escape, labels[appid])) if legend and labels else None
+        legend_name = None
         look = FOCUSED if appid == focus else FADED if faded(appid, focus) else NORMAL
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
                  units, axis, show_daily=single or curve is not None, legend=legend,
@@ -1610,25 +1635,44 @@ st.html(
     unsafe_allow_javascript=True,
 )
 
-tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change="rerun",
+def change_view() -> None:
+    if st.session_state["view"] == "Data Story":
+        st.session_state["game_picker"] = False
+
+
+@st.cache_data(show_spinner=False)
+def launch_stages(data: pd.DataFrame) -> dict:
+    return {appid: game_stages(game) for appid, game in data.groupby("appid", sort=False)}
+
+
+def view_ready(container, view: str) -> None:
+    container.html(f'<span data-op-view-ready="{view}" aria-hidden="true"></span>')
+
+
+st.html(Path(__file__).with_name("view_transition.css"))
+transition_script = Path(__file__).with_name("view_transition.js").read_text(encoding="utf-8")
+st.html(f'<style>[data-testid="stElementContainer"]:has(.op-view-transition){{display:none}}</style>'
+        f'<span class="op-view-transition"></span><script>{transition_script}</script>',
+        unsafe_allow_javascript=True)
+tab_dashboard, tab_story = st.tabs(["Interactive", "Data Story"], key="view", on_change=change_view,
                                    bind="query-params")
 
 data = load_data(DATA_PATH.stat().st_mtime_ns)
 names = data.drop_duplicates("appid").set_index("appid")["game"].to_dict()
 game_ids = list(names)
-stages = {appid: game_stages(data.loc[data["appid"].eq(appid)]) for appid in game_ids}
+stages = launch_stages(data)
 FILTER_KEYS = ["f_price", "f_year", "f_genre", "f_mode"]
 state = st.session_state
 
 if tab_story.open:
-    # The dashboard below runs outside the tabs, so it (and its sidebar) is skipped here.
-    # Save the dashboard values separately while its widgets are unmounted.
+    # Save dashboard values while the Interactive widgets are unmounted.
     if "dashboard_state" not in state:
-        keys = ("games", *FILTER_KEYS, "days", "units", "axis", "layout", "curve")
+        keys = ("games", *FILTER_KEYS, "game_filters", "days", "units", "axis", "layout", "curve")
         state["dashboard_state"] = {key: state[key] for key in keys if key in state}
     with tab_story:
         # storyboard.py needs this file's chart helpers; importing app.py there would rerun it.
         storyboard.render(types.SimpleNamespace(**globals()), data, names, stages)
+    view_ready(tab_story, "story")
     st.stop()
 
 # Write the saved values before creating the widgets so Streamlit sends them to the browser.
@@ -1638,8 +1682,24 @@ st.html("""
     <style>
     .st-key-game_picker button[aria-haspopup="dialog"]{
       height:2.5rem;min-height:2.5rem;padding:0;padding-inline:12px 8px;
-      border:1px solid #2a3f55;border-radius:4px;background:#223449;color:#F1F5F9;
+      border:1px solid #2e3742;border-radius:4px;background:#232b36;color:#F1F5F9;
       text-align:left
+    }
+    .st-key-game_picker button[aria-haspopup="dialog"]:enabled{border-color:#659bc5;background:#253e54}
+    .st-key-game_controls:has([data-guide-picker]) .st-key-game_picker button[aria-expanded="false"]:enabled{
+      outline:1px solid #80c5f5;
+      box-shadow:0 0 7px 2px rgba(102,192,244,.42)
+    }
+    @media (prefers-reduced-motion:no-preference){
+      .st-key-game_controls:has([data-guide-picker]) .st-key-game_picker button[aria-expanded="false"]:enabled{
+        animation:game-picker-breathe 2.8s ease-in-out infinite
+      }
+      @keyframes game-picker-breathe{
+        50%{box-shadow:0 0 10px 3px rgba(102,192,244,.73)}
+      }
+    }
+    [data-testid="stSidebar"] .st-key-about_data[data-testid="stVerticalBlock"]{
+      margin-block-start:var(--about-chart-gap,0px)
     }
     .st-key-game_picker button[aria-haspopup="dialog"]:focus-visible{border-color:#66c0f4}
     .st-key-game_picker button[aria-haspopup="dialog"] > div{
@@ -1652,7 +1712,7 @@ st.html("""
        intrinsic content width from widening the panel beyond that minimum. */
     [role="dialog"]:has(.st-key-game_picker_content){
       width:min-content;contain:inline-size;padding:.25rem .25rem 8px;
-      border-color:#2a3f55;border-radius:4px;background:#1b2838
+      border-color:#2e3742;border-radius:4px;background:#1a2029
     }
     [role="dialog"] .st-key-game_picker_content{row-gap:10px}
     .st-key-game_query [data-testid="stTextInputRootElement"]{height:2rem}
@@ -1665,7 +1725,7 @@ st.html("""
     /* Background images keep failed loads in the same slot without a broken-image icon. */
     .st-key-game_results button::before{
       content:"";flex:0 0 80px;height:30px;border-radius:3px;
-      background:#2a3f55 var(--op-game-capsule,none) center / contain no-repeat
+      background:#2e3742 var(--op-game-capsule,none) center / contain no-repeat
     }
     /* Streamlit centers the label div and its nested flex span by default. */
     .st-key-game_results button > div{flex:1;width:auto;min-width:0;justify-content:flex-start}
@@ -1679,7 +1739,7 @@ st.html("""
       display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
       white-space:normal;overflow:hidden
     }
-    .st-key-game_results button:is(:hover,:focus-visible){background:#223449;color:#f4f7fa}
+    .st-key-game_results button:is(:hover,:focus-visible){background:#232b36;color:#f4f7fa}
     .st-key-game_results button:focus-visible{outline:1px solid #66c0f4;outline-offset:-2px}
     .st-key-game_controls .st-key-selected_games{gap:0}
     .st-key-selected_games :is(.st-key-selected_games_header,[class*="st-key-selected_game_row_"]){
@@ -1718,7 +1778,7 @@ st.html("""
       position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
     }
     .st-key-selected_games [class*="st-key-selected_game_row_"] button::after{content:"×";font-size:1.1rem}
-    .st-key-selected_games button:not(:disabled):is(:hover,:focus-visible){color:#e4edf5;background:#223449}
+    .st-key-selected_games button:not(:disabled):is(:hover,:focus-visible){color:#e4edf5;background:#232b36}
     /* Share the native pills label row with the reset action and retain its help icon. */
     .st-key-active_filters[data-testid="stVerticalBlock"]{
       display:grid;grid-template-columns:minmax(0,1fr);row-gap:5px
@@ -1740,7 +1800,7 @@ st.html("""
     }
     .st-key-active_filters button[data-variant="pills"]{
       height:auto;min-height:25px;min-width:24px;max-width:100%;padding:0 8px;
-      border-radius:999px;background:#223449;color:#e4edf5
+      border-radius:999px;background:#232b36;color:#e4edf5
     }
     .st-key-active_filters button[data-variant="pills"] p{
       display:flex;align-items:center;gap:4px;font-size:.8rem;line-height:1.25;
@@ -1769,7 +1829,7 @@ st.html("""
     .st-key-game_controls .st-key-f_price_range{--op-range-pill-space:4rem}
     :is(.st-key-game_controls,.st-key-dashboard_days) .op-range-value{
       display:block;margin-top:.1rem;padding:.15rem .45rem;border-radius:999px;
-      background:#223449;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
+      background:#232b36;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
     }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderTickBar"]{display:none}
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderThumbValue"]{
@@ -1784,12 +1844,45 @@ st.html("""
     .stApp:has([data-testid="stExpandSidebarButton"]) .block-container:has(.op-hero) .op-mast{
       padding-inline-start:38px
     }
+    /* Header row: the title centered over the chart, the (?) button on the right;
+       an empty first column the same width keeps the title truly centered. */
     .st-key-chart_toolbar[data-testid="stHorizontalBlock"]{
-      display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;
+      display:grid;grid-template-columns:42px minmax(0,1fr) 42px;align-items:center;column-gap:8px;
       padding-block:0;margin-block:0
     }
-    .st-key-chart_toolbar > :last-child{grid-column:2}
+    .st-key-chart_toolbar > :first-child{grid-column:2}
+    .st-key-chart_toolbar > :last-child{grid-column:3}
+    .op-chart-title{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
+      gap:8px 18px;margin:0;padding:4px 0 2px;line-height:1.1}
+    .op-title-game{display:inline-flex;align-items:center;gap:12px;min-width:0}
+    .op-title-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-weight:700;
+      font-size:2rem;letter-spacing:.01em;color:var(--op-game-color);white-space:nowrap}
+    .op-title-vs{font-family:Figtree,sans-serif;font-size:.95rem;font-weight:600;color:#8f98a0;
+      text-transform:uppercase;letter-spacing:.06em}
+    .op-chart-title-few .op-title-name{font-size:1.6rem}
+    .op-chart-title-many .op-title-name{font-size:1.3rem}
+    .op-ab-hint-below{text-align:right;margin:2px 4px 0!important}
     .st-key-chart_toolbar .op-ab-hint{margin:0}
+    @media (width <= 640px){
+      .op-title-name{font-size:1.35rem!important}
+    }
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]{
+      position:relative;display:grid;place-items:center;width:100%;padding:0;
+      color:#a7b3bf;background:transparent;border:0
+    }
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]:is(:hover,:focus-visible,[aria-expanded="true"]){
+      color:#66c0f4;background:transparent
+    }
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]:focus-visible{outline-offset:-2px}
+    /* Retain the native popover's accessible name without sizing the row to its text and chevron. */
+    .st-key-chart_toolbar button[aria-haspopup="dialog"] > div{
+      position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+    }
+    /* Same circle, question mark, and stroke as the sidebar's Metric help icon. */
+    .st-key-chart_toolbar button[aria-haspopup="dialog"]::before{
+      content:"";width:20px;height:20px;background:currentColor;
+      mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01'/%3E%3C/svg%3E") center/contain no-repeat
+    }
     @media (width < 1650px) {
       /* Leave room for Streamlit's fixed menu when the chart scrolls to the top. */
       .st-key-chart_toolbar > :last-child{margin-inline-end:3rem}
@@ -1804,7 +1897,7 @@ st.html("""
     """)
 st.html(Path(__file__).with_name("dashboard_responsive.css"))
 
-st.markdown(
+tab_dashboard.markdown(
     '<div class="op-hero">How fast do players leave after launch?</div>',
     unsafe_allow_html=True,
 )
@@ -1863,6 +1956,10 @@ compared with launch week (days 0–6).
 
 *Players* are each day's peak number of people playing at the same time. The thick
 line is a 7-day average, which evens out weekends.
+
+**Concurrent players are not retention.** A falling curve means fewer people playing
+at the same moment, not necessarily fewer people who still play: someone who plays
+less often still counts as a player. It shows how interest in a game moves over time.
 """
 
 def select_game(appid: int) -> None:
@@ -1872,6 +1969,20 @@ def select_game(appid: int) -> None:
         state["games"] = [*selected, appid]
         if len(state["games"]) == MAX_GAMES:
             state["game_picker"] = False
+
+
+def chart_title(ids: list[int], names: dict, colors: dict) -> str:
+    """The chart's title: each game's name in its line color, so the title doubles
+    as the key to the lines. Centered above the chart."""
+    size = "one" if len(ids) == 1 else "few" if len(ids) == 2 else "many"
+    games = []
+    for appid in ids:
+        games.append(
+            f'<span class="op-title-game" style="--op-game-color:{colors[appid]}">'
+            f'<span class="op-title-name">{escape(names[appid])}</span></span>')
+    joiner = '<span class="op-title-vs">vs</span>' if size == "few" else ""
+    return (f'<h2 class="op-chart-title op-chart-title-{size}" aria-label="'
+            f'{escape(", ".join(names[a] for a in ids))}">{joiner.join(games)}</h2>')
 
 
 def game_capsule_styles(appids: list[int]) -> str:
@@ -1945,13 +2056,13 @@ if not info.empty:
     st.html(Path(__file__).with_name("explorer_toolbar.css"))
 
 with st.sidebar.container(key="game_controls", gap="small"):
-    st.html('<h2 class="op-side-heading">Game Explorer</h2>')
+    sidebar.explorer_heading(len(picked))
     options = sorted((appid for appid in shown if appid not in picked),
                      key=lambda appid: names[appid].casefold())
     toolbar = (st.container(key="explorer_toolbar", horizontal=True, wrap=False, gap="xsmall",
                             vertical_alignment="center") if not info.empty else nullcontext())
     with toolbar:
-        picker = st.popover("Select games", key="game_picker", width="stretch", wrap=False,
+        picker = st.popover("Add games", icon=":material/search:", key="game_picker", width="stretch", wrap=False,
                             disabled=len(picked) >= MAX_GAMES, on_change="rerun")
         if picker.open and len(picked) < MAX_GAMES:
             if options:
@@ -2003,7 +2114,8 @@ with st.sidebar.container(key="game_controls", gap="small"):
                          format_func=lambda t: t if t == ANY_TYPE else f"{t} ({type_counts[t]})",
                          help="The game's main way to play, checked by the team. "
                               "Games that are both count in either.")
-            sidebar.show_filter_warning(int(sub["reviewed"].sum()), len(sub))
+            if SHOW_DRAFT_WARNING:
+                sidebar.show_filter_warning(int(sub["reviewed"].sum()), len(sub))
 
         if any(changed.values()):
             values = {
@@ -2064,16 +2176,17 @@ with st.sidebar.container(key="display_settings", gap="small"):
 sidebar.show_about_data(MAX_DAYS)
 
 if not ids:
-    st.info("Your selected games are hidden by the current filters. Change a filter or click “Reset filters”."
-            if picked else
-            "Pick a game in the sidebar to start." if shown
-            else "No games match the current filters. Remove a filter or click “Reset filters”.")
+    tab_dashboard.info("Your selected games are hidden by the current filters. Change a filter or click “Reset filters”."
+                       if picked else
+                       "Pick a game in the sidebar to start." if shown
+                       else "No games match the current filters. Remove a filter or click “Reset filters”.")
+    view_ready(tab_dashboard, "dashboard")
     st.stop()
 
 if len(ids) == 1:
-    st.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
+    tab_dashboard.markdown(stage_cards(stages[ids[0]], colors[ids[0]]), unsafe_allow_html=True)
 
-with st.container(border=True, key="chart_box"):
+with tab_dashboard.container(border=True, key="chart_box"):
     # A–B comparison (One chart only): none until the user drags across the chart;
     # then a table of days A and B above it, and the chart zooms to them.
     endpoints = None
@@ -2084,9 +2197,10 @@ with st.container(border=True, key="chart_box"):
         release_date = selected.loc[selected["day"].eq(0), "date"].min().date() if axis == CALENDAR else None
 
     with st.container(key="chart_toolbar", horizontal=True, wrap=False, gap="xsmall"):
-        if layout == "One chart" and endpoints is None:
-            st.html('<p class="op-ab-hint">Drag across the chart to compare two points in time.</p>')
-        with st.popover("Info", type="tertiary", help="What do the stages mean?"):
+        # Side by side titles each panel already, so the header names games only
+        # on the single chart.
+        st.html(chart_title(ids, names, colors) if layout == "One chart" else "<span></span>")
+        with st.popover("What do the stages mean?", type="tertiary", width=42, help="What do the stages mean?"):
             st.markdown(DEFINITIONS)
     if endpoints is not None:
         result = compare_activity(selected, ids, axis, endpoints, units, curve)
@@ -2209,3 +2323,7 @@ with st.container(border=True, key="chart_box"):
         render_comparison_chart(strip_figure, config, f"{strip_height(ids, comparison_labels)}px",
                                 zoomed=False, key="strip", narrow=compact_strip,
                                 on_focus=partial(focus_from_chart, chart_key="strip"))
+    if layout == "One chart" and endpoints is None:
+        st.html('<p class="op-ab-hint op-ab-hint-below">Drag across the chart to compare two points in time.</p>')
+
+view_ready(tab_dashboard, "dashboard")

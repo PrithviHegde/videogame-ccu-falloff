@@ -53,8 +53,8 @@
   min-height: var(--op-filter-button-size);
   padding: 0;
   justify-content: center;
-  background: #223449;
-  border: 1px solid var(--op-explorer-filter-border, #2a3f55);
+  background: #232b36;
+  border: 1px solid var(--op-explorer-filter-border, #2e3742);
   border-radius: 4px;
   color: #d2dce6;
 }

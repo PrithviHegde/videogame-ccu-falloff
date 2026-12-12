@@ -70,9 +70,9 @@ STORIES = [
     ),
     Story(
         id="multiplayer_longevity",
-        label="Story 2 · What Makes Multiplayer Games Last?",
-        title="What Makes Multiplayer Games Last?",
-        intro="Beyond the initial hype: five games, different paths to longevity.",
+        label="Story 2 · Multiplayer Longevity",
+        title="Beyond the Peak",
+        intro="The Long-Term Journey of Multiplayer Games",
         kind=MONTHLY,
     ),
     Story(
@@ -110,6 +110,21 @@ STORIES = [
             739630: "Phasmophobia",
             3527290: "Peak",
         },
+        conclusion=(
+            "“Friendslop” titles are built around cooperation among friends, punctuated by "
+            "moments of horror or hilarity. With little marketing-driven hype, their peaks come "
+            "from virality: word of mouth and coverage by major content creators. That’s why all "
+            "five of these games, **MECCHA CHAMELEON**, **R.E.P.O.**, **Lethal Company**, **PEAK** "
+            "and **Phasmophobia**, didn’t hit their busiest day until after launch week. "
+            "**Lethal Company** peaked at 240,817 players on day 41, over 50× its first week. "
+            "**R.E.P.O.** reached 271,571 on day 25, weeks after launch, once streamers picked it "
+            "up. **PEAK** peaked at 170,759 on day 62, after its Mesa update.\n\n"
+            "The scale varies widely: **MECCHA CHAMELEON** topped the group at 340,534 on day 11, "
+            "3.0× **Phasmophobia**’s 113k, the smallest peak. The same virality that makes these "
+            "games spike also makes them fade quickly. Months later, **Lethal Company**’s v50 "
+            "update brought only 53,155 players (22% of its peak), and **R.E.P.O.**’s Museum "
+            "update drew 69,974 (26%)."
+        ),
     ),
     Story(
         id="free",

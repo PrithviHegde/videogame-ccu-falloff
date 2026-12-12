@@ -18,7 +18,7 @@ An interactive look at the first 180 days after release for well-known Steam gam
 - **Picking games and filters.** Search for games above the chart. The filters in the left panel (launch price, release year, genre, game type, publisher) narrow that list, and when you pick games they move to frame them, so the list shows similar games: picking Elden Ring suggests the other single-player RPGs from 2020–2024. A red dot marks any filter that's in use; *Clear filters* shows every game again.
 - **Data Story tab.** Choose one of five scrolling articles with charts and writeups.
   1. **Singleplayer Top 5** compares launch size, falloff, and where each game settles.
-  2. **What Makes Multiplayer Games Last?** explores long-term player activity across five multiplayer games.
+  2. **Beyond the Peak** explores long-term player activity across five multiplayer games.
   3. **Peaks + Falloffs** follows the full Steam histories of five games, marks major events on their curves, and compares each game against its best month.
   4. **Friendslop** compares the first 180 days of five co-op games.
   5. **Free Games Falloff** compares launch and falloff patterns for free-to-play games.
