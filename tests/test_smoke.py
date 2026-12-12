@@ -197,7 +197,7 @@ def test_long_game_name_stays_compact_in_comparisons():
     name = "The Elder Scrolls IV: Oblivion Remastered"
     wrapped = "The Elder Scrolls IV:<br>Oblivion Remastered"
     trend, strip = chart_specs(at)
-    assert trend["layout"]["margin"]["l"] == strip["layout"]["margin"]["l"] <= 180
+    assert trend["layout"]["margin"]["l"] == strip["layout"]["margin"]["l"] <= 200
     assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"]
     assert any(label.startswith(wrapped) for label in strip["layout"]["yaxis"]["ticktext"])
     bars = [bar for bar in strip["data"] if name in bar["hovertemplate"]]
@@ -253,7 +253,8 @@ def test_stage_bars_follow_visible_selection_order_and_share_plot_margins():
         at.run()
         strip = assert_combined_order(games[:count])
         labels = strip["layout"]["yaxis"]["ticktext"]
-        assert any(label.startswith("Assassin&#x27;s Creed Origins") for label in labels)
+        # Long names wrap onto two lines at the 15 px label size.
+        assert any(label.startswith("Assassin&#x27;s Creed") for label in labels)
         if count > 2:
             assert any(label.startswith("The Elder Scrolls IV:<br>Oblivion Remastered") for label in labels)
 

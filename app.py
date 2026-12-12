@@ -57,7 +57,7 @@ MAX_DAYS = 180           # data loaded and plotted; the slider zooms within it
 MIN_DAYS = 14
 SMOOTH_DAYS = 7          # rolling average that evens out weekend bumps
 CHART_HEIGHT = "clamp(400px, min(50dvh, var(--op-chart-available, 100dvh)), 680px)"
-STRIP_ROW = 34            # px per game in the stage bars under a multi-game chart
+STRIP_ROW = 38            # px per game in the stage bars under a multi-game chart (fits 2 lines of 15 px names)
 STRIP_ROW_MANY = 26       # ... with more than STRIP_FULL_ROWS games, so the page still fits
 STRIP_FULL_ROWS = 4
 PANEL_MIN_HEIGHT = 350   # minimum chart height per row of small multiples
@@ -65,10 +65,12 @@ PANEL_ROW_GAP = 92       # clearance for panel headers and axis labels
 PANEL_STACK_WIDTH = 580
 STAGE_COMPACT_WIDTH = 500
 STAGE_COMPACT_MARGIN = 113
+CHART_NAME_SPACE = 44       # px above the dashboard chart for the game name or legend
 STAGE_LABEL_MIN_MARGIN = 96
-STAGE_LABEL_MAX_MARGIN = 216
+STAGE_LABEL_MAX_MARGIN = 200   # long names wrap to two lines before they squeeze the chart
 STAGE_LABEL_EXTRA_SPACE = 28  # stage icon and space between label and bar
-STAGE_LABEL_CHAR_WIDTH = 7   # conservative estimate at the 12 px tick font
+STAGE_LABEL_FONT_SIZE = 15   # game names beside the stage bars (were 12 px: too small)
+STAGE_LABEL_CHAR_WIDTH = 8   # average character width at that font size (Figtree)
 PANEL_NAMES = {72850: "Skyrim", 2623190: "Oblivion Remastered"}
 TAIL_DAYS = 30           # the settled level is the average of the last 30 days
 LAUNCH_WEEK = 7          # "launch week" = days 0-6
@@ -79,6 +81,7 @@ MIN_FALLOFF_PCT = 25     # smaller drops after the top are not called a falloff
 # Steam's store colors. Text and grid on the navy background:
 INK = "#c7d5e0"          # Steam's body text
 MUTED = "#8f98a0"        # Steam's secondary text
+TICK = "#aab7c4"         # axis tick labels: ~7:1 contrast on the navy background (MUTED is ~5:1)
 GRID = "#24364a"
 HEADING = "#ffffff"
 PANEL = "#16202d"        # Steam's content panels
@@ -697,8 +700,8 @@ def x_range(data: pd.DataFrame, ids: list[int], axis: str, days: int):
 
 def style_axes(fig: go.Figure, units: str, **where) -> None:
     fig.update_xaxes(showline=True, linecolor=GRID, gridcolor=GRID, zeroline=False,
-                     tickfont=dict(color=MUTED, size=13), **where)
-    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED, size=13),
+                     tickfont=dict(color=TICK, size=14), **where)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=TICK, size=14),
                      rangemode="tozero", ticksuffix="%" if units == PCT else "",
                      range=[0, 105] if units == PCT else None, **where)
 
@@ -755,7 +758,7 @@ def label_comparison_zoom(fig: go.Figure, endpoints: tuple[int | date, int | dat
             xanchor=anchor, xshift=4 if anchor == "left" else -4,
             yanchor="top", yshift=-4,
             bgcolor="rgba(22,32,45,.85)", borderpad=1, showarrow=False,
-            font=dict(color=COMPARISON_INK, size=12, weight=600),
+            font=dict(color=COMPARISON_INK, size=13, weight=600),
         )
 
 
@@ -789,7 +792,8 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         # Light hover card with dark text, like Steam's game hover cards.
         hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
                         font=dict(color="#1b2838", family=FONT, size=14)),
-        legend=dict(orientation="h", y=-0.15, x=0, title=""),
+        # Legends in one place on every chart: top left, above the plot.
+        legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", title=""),
         # No transition animation: when a game is added, the chart changes size and
         # content at once, and Plotly's animation then leaves it half-redrawn
         # (lines cut off, axis in the wrong place).
@@ -1062,10 +1066,14 @@ def stage_strip(data: pd.DataFrame, ids: list[int], stages: dict, names: dict, c
     fig.update_layout(barmode="overlay", uniformtext=dict(minsize=9, mode="hide"),
                       margin=dict(l=left, r=10, t=4, b=6))
     fig.update_yaxes(showgrid=False, zeroline=False, automargin=False,
-                     tickfont=dict(color=INK, size=12 if labels is not None else 14))
+                     tickfont=dict(color=INK, size=STAGE_LABEL_FONT_SIZE if labels is not None else 14))
     fig.update_xaxes(showgrid=False, showline=True, linecolor=GRID, zeroline=False,
-                     tickfont=dict(color=MUTED, size=13), range=x_range(data, ids, SINCE_RELEASE, days),
+                     tickfont=dict(color=TICK, size=14), range=x_range(data, ids, SINCE_RELEASE, days),
                      title=SINCE_RELEASE)
+    # The bars are for clicking, not dragging: with chart clicks on, Streamlit
+    # switches dragging to "pan", which slid the bars out of view.
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
     return fig
 
 
@@ -1149,7 +1157,7 @@ def add_peak_flags(fig: go.Figure, game: pd.DataFrame, game_peaks: pd.DataFrame 
             showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor=flag_stroke,
             ax=0, ay=ay, xanchor=xanchor, yanchor="bottom",
             bgcolor=tint(flag_fill, .62), bordercolor=flag_stroke, borderwidth=1.5, borderpad=4,
-            font=dict(size=12, color=HEADING, family=FONT),
+            font=dict(size=13, color=HEADING, family=FONT),
             hovertext=tip,
             hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
                             font=dict(color="#1b2838", family=FONT, size=13)),
@@ -1206,11 +1214,13 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
     `clickable` makes the lines and the background report clicks (see on_focus)."""
     single = len(ids) == 1
     strip = left is not None
-    legend = not single and not strip
+    # With several games, a legend names each line (top left, above the chart);
+    # clicking a name focuses that game. Full names, on one line each.
+    legend = not single
     fig = go.Figure()
     # The focused game is drawn last, so it's on top; legendrank keeps the legend order.
     for appid in sorted(ids, key=lambda a: a == focus):
-        legend_name = "<br>".join(map(escape, labels[appid])) if legend and labels else None
+        legend_name = None
         look = FOCUSED if appid == focus else FADED if faded(appid, focus) else NORMAL
         add_game(fig, data.loc[data["appid"].eq(appid)], names[appid], colors[appid],
                  units, axis, show_daily=single or curve is not None, legend=legend,
@@ -1927,6 +1937,10 @@ compared with launch week (days 0–6).
 
 *Players* are each day's peak number of people playing at the same time. The thick
 line is a 7-day average, which evens out weekends.
+
+**Concurrent players are not retention.** A falling curve means fewer people playing
+at the same moment, not necessarily fewer people who still play: someone who plays
+less often still counts as a player. It shows how interest in a game moves over time.
 """
 
 def select_game(appid: int) -> None:
@@ -2179,9 +2193,17 @@ with tab_dashboard.container(border=True, key="chart_box"):
             figure.update_layout(margin=shared_margin)
             if not figure.layout.annotations:
                 figure.update_layout(margin_t=8)
+        if several:
+            # Room above the plot for the legend that names each game's line.
+            figure.update_layout(margin_t=CHART_NAME_SPACE)
         if len(ids) == 1:
             # Reserve the same space for ticks and titles in both time-axis modes.
-            figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
+            figure.update_layout(margin=dict(l=82, r=18, t=CHART_NAME_SPACE, b=64, pad=0, autoexpand=False))
+            # One game: its name above the chart, in its line color.
+            figure.update_layout(title=dict(
+                text=f"<b>{escape(names[ids[0]])}</b>", x=0, xref="paper", xanchor="left",
+                y=1, yref="paper", yanchor="bottom", pad=dict(b=10),
+                font=dict(size=18, color=colors[ids[0]], family=FONT)))
             figure.update_xaxes(title_text=axis, title_standoff=12, automargin=False, tickangle=0)
             figure.update_yaxes(title_standoff=12, automargin=False)
             if axis == CALENDAR:
