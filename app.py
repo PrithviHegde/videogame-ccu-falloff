@@ -65,7 +65,6 @@ PANEL_ROW_GAP = 92       # clearance for panel headers and axis labels
 PANEL_STACK_WIDTH = 580
 STAGE_COMPACT_WIDTH = 500
 STAGE_COMPACT_MARGIN = 113
-CHART_NAME_SPACE = 44       # px above the dashboard chart for the game name or legend
 STAGE_LABEL_MIN_MARGIN = 96
 STAGE_LABEL_MAX_MARGIN = 200   # long names wrap to two lines before they squeeze the chart
 STAGE_LABEL_EXTRA_SPACE = 28  # stage icon and space between label and bar
@@ -1215,8 +1214,9 @@ def trend_chart(data: pd.DataFrame, ids: list[int], stages: dict, colors: dict, 
     single = len(ids) == 1
     strip = left is not None
     # With several games, a legend names each line (top left, above the chart);
-    # clicking a name focuses that game. Full names, on one line each.
-    legend = not single
+    # clicking a name focuses that game. Full names, on one line each. The
+    # dashboard names its games in a title above the chart instead (chart_title).
+    legend = not single and not dashboard
     fig = go.Figure()
     # The focused game is drawn last, so it's on top; legendrank keeps the legend order.
     for appid in sorted(ids, key=lambda a: a == focus):
@@ -1841,12 +1841,34 @@ st.html("""
     .stApp:has([data-testid="stExpandSidebarButton"]) .block-container:has(.op-hero) .op-mast{
       padding-inline-start:38px
     }
+    /* Header row: the title centered over the chart, the (?) button on the right;
+       an empty first column the same width keeps the title truly centered. */
     .st-key-chart_toolbar[data-testid="stHorizontalBlock"]{
-      display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;
+      display:grid;grid-template-columns:42px minmax(0,1fr) 42px;align-items:center;column-gap:8px;
       padding-block:0;margin-block:0
     }
-    .st-key-chart_toolbar > :last-child{grid-column:2}
+    .st-key-chart_toolbar > :first-child{grid-column:2}
+    .st-key-chart_toolbar > :last-child{grid-column:3}
+    .op-chart-title{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
+      gap:8px 18px;margin:0;padding:4px 0 2px;line-height:1.1}
+    .op-title-game{display:inline-flex;align-items:center;gap:12px;min-width:0}
+    .op-title-game img{height:38px;aspect-ratio:231/87;object-fit:cover;border-radius:4px;
+      box-shadow:0 2px 8px rgba(7,13,22,.45),0 0 0 1px rgba(255,255,255,.08);flex:none}
+    .op-title-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-weight:700;
+      font-size:2rem;letter-spacing:.01em;color:var(--op-game-color);white-space:nowrap}
+    .op-title-vs{font-family:Figtree,sans-serif;font-size:.95rem;font-weight:600;color:#8f98a0;
+      text-transform:uppercase;letter-spacing:.06em}
+    .op-chart-title-few .op-title-game img{height:32px}
+    .op-chart-title-few .op-title-name{font-size:1.6rem}
+    .op-chart-title-many .op-title-game{gap:8px}
+    .op-chart-title-many .op-title-game img{height:24px}
+    .op-chart-title-many .op-title-name{font-size:1.3rem}
+    .op-ab-hint-below{text-align:right;margin:2px 4px 0!important}
     .st-key-chart_toolbar .op-ab-hint{margin:0}
+    @media (width <= 640px){
+      .op-title-name{font-size:1.35rem!important}
+      .op-title-game img{height:24px!important}
+    }
     .st-key-chart_toolbar button[aria-haspopup="dialog"]{
       position:relative;display:grid;place-items:center;width:100%;padding:0;
       color:#a7b3bf;background:transparent;border:0
@@ -1950,6 +1972,26 @@ def select_game(appid: int) -> None:
         state["games"] = [*selected, appid]
         if len(state["games"]) == MAX_GAMES:
             state["game_picker"] = False
+
+
+def capsule_url(appid: int) -> str:
+    """The game's small Steam store image (231x87)."""
+    return f"{STEAM_CAPSULE_ROOT}/{appid}/{STEAM_CAPSULE_FILES.get(appid, 'capsule_231x87.jpg')}"
+
+
+def chart_title(ids: list[int], names: dict, colors: dict) -> str:
+    """The chart's title: each game's Steam image and name, the name in its line
+    color, so the title doubles as the key to the lines. Centered above the chart."""
+    size = "one" if len(ids) == 1 else "few" if len(ids) == 2 else "many"
+    games = []
+    for appid in ids:
+        games.append(
+            f'<span class="op-title-game" style="--op-game-color:{colors[appid]}">'
+            f'<img src="{capsule_url(appid)}" alt="" loading="lazy">'
+            f'<span class="op-title-name">{escape(names[appid])}</span></span>')
+    joiner = '<span class="op-title-vs">vs</span>' if size == "few" else ""
+    return (f'<h2 class="op-chart-title op-chart-title-{size}" aria-label="'
+            f'{escape(", ".join(names[a] for a in ids))}">{joiner.join(games)}</h2>')
 
 
 def game_capsule_styles(appids: list[int]) -> str:
@@ -2164,8 +2206,9 @@ with tab_dashboard.container(border=True, key="chart_box"):
         release_date = selected.loc[selected["day"].eq(0), "date"].min().date() if axis == CALENDAR else None
 
     with st.container(key="chart_toolbar", horizontal=True, wrap=False, gap="xsmall"):
-        if layout == "One chart" and endpoints is None:
-            st.html('<p class="op-ab-hint">Drag across the chart to compare two points in time.</p>')
+        # Side by side titles each panel already, so the header names games only
+        # on the single chart.
+        st.html(chart_title(ids, names, colors) if layout == "One chart" else "<span></span>")
         with st.popover("What do the stages mean?", type="tertiary", width=42, help="What do the stages mean?"):
             st.markdown(DEFINITIONS)
     if endpoints is not None:
@@ -2193,17 +2236,9 @@ with tab_dashboard.container(border=True, key="chart_box"):
             figure.update_layout(margin=shared_margin)
             if not figure.layout.annotations:
                 figure.update_layout(margin_t=8)
-        if several:
-            # Room above the plot for the legend that names each game's line.
-            figure.update_layout(margin_t=CHART_NAME_SPACE)
         if len(ids) == 1:
             # Reserve the same space for ticks and titles in both time-axis modes.
-            figure.update_layout(margin=dict(l=82, r=18, t=CHART_NAME_SPACE, b=64, pad=0, autoexpand=False))
-            # One game: its name above the chart, in its line color.
-            figure.update_layout(title=dict(
-                text=f"<b>{escape(names[ids[0]])}</b>", x=0, xref="paper", xanchor="left",
-                y=1, yref="paper", yanchor="bottom", pad=dict(b=10),
-                font=dict(size=18, color=colors[ids[0]], family=FONT)))
+            figure.update_layout(margin=dict(l=82, r=18, t=12, b=64, pad=0, autoexpand=False))
             figure.update_xaxes(title_text=axis, title_standoff=12, automargin=False, tickangle=0)
             figure.update_yaxes(title_standoff=12, automargin=False)
             if axis == CALENDAR:
@@ -2297,5 +2332,7 @@ with tab_dashboard.container(border=True, key="chart_box"):
         render_comparison_chart(strip_figure, config, f"{strip_height(ids, comparison_labels)}px",
                                 zoomed=False, key="strip", narrow=compact_strip,
                                 on_focus=partial(focus_from_chart, chart_key="strip"))
+    if layout == "One chart" and endpoints is None:
+        st.html('<p class="op-ab-hint op-ab-hint-below">Drag across the chart to compare two points in time.</p>')
 
 view_ready(tab_dashboard, "dashboard")
