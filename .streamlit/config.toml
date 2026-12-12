@@ -1,8 +1,9 @@
 [theme]
 # Steam's store colors, a step greyer: a dark slate background and blue-grey text.
-# Controls are neutral (light grey) so color is kept for the data; links stay blue.
+# One soft blue accent marks what you interact with (selected options, sliders,
+# tabs, links); it's softer than the game colors, so the data still stands out.
 base = "dark"
-primaryColor = "#dce5ee"
+primaryColor = "#5e9fdf"
 linkColor = "#66c0f4"
 backgroundColor = "#1a2029"
 secondaryBackgroundColor = "#232b36"
