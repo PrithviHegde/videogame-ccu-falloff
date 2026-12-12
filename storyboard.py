@@ -290,7 +290,7 @@ def one_by_one(c: Ctx) -> Slide:
     first = "; ".join(runs) + "."
     second = ("Each game is on its own vertical scale here, in real player counts, so compare the "
               "shapes rather than the heights. Its stages are shaded: growth in blue, falloff in "
-              "red, settled in green.")
+              "orange, settled in tan.")
     return Slide("One game at a time", [fig], prose(first, second, *peak_highlights(c)))
 
 
