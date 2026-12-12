@@ -90,7 +90,7 @@ def comparison(frames, games, window=AFTER):
                 yshift=ENDPOINT_LABEL_OFFSETS.get(game.name, 12),
                 yanchor="top" if game.name == "New World" else "middle",
                 font=dict(color=game.color, size=13),
-                bgcolor="#1a2533" if window == FULL and key == 578080 else "rgba(0,0,0,0)",
+                bgcolor="#1c222b" if window == FULL and key == 578080 else "rgba(0,0,0,0)",
             )
     fig.update_xaxes(
         title=dict(text="Months since historical maximum", standoff=0, font=dict(size=14)),
@@ -140,7 +140,7 @@ def comparison(frames, games, window=AFTER):
                 yshift=9 if window == FULL else -9,
                 align="center",
                 font=dict(color=games[578080].color, size=12),
-                bgcolor="#1a2533",
+                bgcolor="#1c222b",
             )
     fig.update_layout(showlegend=False)
     return fig
@@ -168,12 +168,12 @@ def show(histories, games, focus, plot):
       .st-key-mp_recovery_chart [role="radiogroup"] {justify-content:flex-start;flex-wrap:wrap}
       .st-key-mp_recovery_chart [role="radiogroup"] button {
         min-height:2.15rem;padding:.25rem .6rem;
-        border-color:#364f66;background:#1a2939;color:#d2dce6;
+        border-color:#404b58;background:#1d232c;color:#d2dce6;
       }
       .st-key-mp_recovery_chart [role="radiogroup"] button p {font-size:.81rem}
-      .st-key-mp_recovery_chart [role="radiogroup"] button:hover {border-color:#9bcdf4;background:#314e67}
+      .st-key-mp_recovery_chart [role="radiogroup"] button:hover {border-color:#aab7c4;background:#3a4552}
       .st-key-mp_recovery_chart [role="radiogroup"] button[data-selected] {
-        border-color:#9bcdf4;background:#97c9ee;color:#102638;
+        border-color:#aab7c4;background:#dce5ee;color:#14191f;
       }
     </style>""")
     with st.container(key="mp_recovery_chart", gap=None):

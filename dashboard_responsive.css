@@ -14,7 +14,7 @@
 
 :is(.st-key-game_controls, .st-key-display_settings, .st-key-about_data) h2.op-side-heading {
   margin: 0;
-  color: #66c0f4 !important;
+  color: #e6edf3 !important;
   font: 700 1.22rem/1.05 'Barlow Condensed', Figtree, sans-serif;
   letter-spacing: .065em;
   text-transform: uppercase;
@@ -46,8 +46,8 @@
   min-height: 34px;
   padding: .25rem .45rem;
   border-radius: 0;
-  background: #172535;
-  border-color: #273a4e;
+  background: #1d242e;
+  border-color: #2e3742;
   color: #b6c4d1;
   font-size: .9rem;
   font-weight: 500;
@@ -74,15 +74,15 @@
 
 .st-key-display_settings[data-testid="stVerticalBlock"]
   button[data-variant="segmented_control"]:not([data-selected], [data-disabled], :disabled):hover {
-  background: #203247;
-  border-color: #3a5066;
+  background: #262e39;
+  border-color: #444e5a;
 }
 
 .st-key-display_settings[data-testid="stVerticalBlock"]
   :is(button[data-variant="segmented_control"][data-selected]:not([data-disabled], :disabled),
       .op-axis-options label:has(input:checked)) {
-  background: #202c3d;
-  border-color: #5e9fdf;
+  background: #313b47;
+  border-color: #c7d5e0;
   color: #f4f7fa;
   font-weight: 600;
 }
@@ -90,8 +90,8 @@
 .st-key-display_settings[data-testid="stVerticalBlock"]
   :is(button[data-variant="segmented_control"]:is([data-disabled], :disabled),
       .op-axis-options label:has(input:disabled)) {
-  background: #1b2432;
-  border-color: #273a4e;
+  background: #1b2129;
+  border-color: #2e3742;
   color: #8f98a0;
   cursor: not-allowed;
 }
@@ -121,7 +121,7 @@
 }
 .st-key-dashboard_days [data-testid="stSliderThumbValue"] { top: calc(100% + 2px); line-height: 1.2; }
 
-.st-key-game_filters [data-testid="stExpander"] > details { border-color: #2a3f55; }
+.st-key-game_filters [data-testid="stExpander"] > details { border-color: #2e3742; }
 .st-key-game_filters [data-testid="stExpanderDetails"] { padding: .75rem; }
 
 .st-key-game_filters .op-draft-warning {

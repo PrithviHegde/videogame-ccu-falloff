@@ -48,6 +48,7 @@ CHART_HEIGHT = 520
 PANEL_ROW_HEIGHT = 280    # per row of small multiples
 STRIP_ROW = 40            # per game in the stage bars
 TICK_SIZE, TITLE_SIZE, TEXT_SIZE, NAME_SIZE = 14, 15, 14, 15
+TICK_COLOR = "#aab7c4"    # same as app.TICK: tick labels with ~7:1 contrast
 HISTORY_HEIGHT = 520
 CHART_CONFIG = {"displayModeBar": False, "responsive": True}   # no toolbar, as on the dashboard
 # Event flags on a history chart look like the peak flags in the ranking stories: a
@@ -289,7 +290,7 @@ def one_by_one(c: Ctx) -> Slide:
     first = "; ".join(runs) + "."
     second = ("Each game is on its own vertical scale here, in real player counts, so compare the "
               "shapes rather than the heights. Its stages are shaded: growth in blue, falloff in "
-              "red, settled in green.")
+              "orange, settled in tan.")
     return Slide("One game at a time", [fig], prose(first, second, *peak_highlights(c)))
 
 
@@ -450,9 +451,9 @@ def history_figure(c: HCtx, appid: int, log: bool) -> go.Figure:
             showarrow=True, arrowhead=0, arrowwidth=1.5, arrowcolor=stroke,
             ax=0, ay=-(FLAG_BASE_PX + FLAG_ROW_PX * row), xanchor=caption_anchor(frac), yanchor="bottom",
             bgcolor=lib.tint(fill, .62), bordercolor=stroke, borderwidth=1.5, borderpad=4,
-            font=dict(size=12, color=lib.HEADING, family=lib.FONT), hovertext=tip,
+            font=dict(size=13, color=lib.HEADING, family=lib.FONT), hovertext=tip,
             hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                            font=dict(color="#1b2838", family=lib.FONT, size=13)))
+                            font=dict(color="#1a2029", family=lib.FONT, size=13)))
 
     # Headroom so the highest badges stay inside the chart: the tallest flag needs
     # its pointer plus a badge (~24 px) above the top of the curve.
@@ -546,8 +547,8 @@ def history_slides(c: HCtx) -> list[Callable[[], Slide]]:
 def article_style(fig: go.Figure) -> None:
     """Bigger text for the article's charts (the dashboard keeps its own sizes),
     and taller rows in the stage bars."""
-    fig.update_xaxes(tickfont_size=TICK_SIZE, title_font_size=TITLE_SIZE)
-    fig.update_yaxes(tickfont_size=TICK_SIZE, title_font_size=TITLE_SIZE)
+    fig.update_xaxes(tickfont_size=TICK_SIZE, tickfont_color=TICK_COLOR, title_font_size=TITLE_SIZE)
+    fig.update_yaxes(tickfont_size=TICK_SIZE, tickfont_color=TICK_COLOR, title_font_size=TITLE_SIZE)
     fig.update_layout(legend_font_size=TEXT_SIZE)
     fig.update_traces(textfont_size=TEXT_SIZE, selector=dict(type="bar"))
     if fig.layout.meta == FOCUS_STRIP:

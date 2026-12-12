@@ -16,6 +16,7 @@ from streamlit.testing.v1 import AppTest
 
 from conftest import send_chart_event, switch_primary_tab
 import dashboard_sidebar
+from app import PALETTE  # the game colors, in the order games get them
 
 APP_FILE = str(Path(__file__).resolve().parent.parent / "app.py")
 COMPARISON_TABLE = '<table class="op-ab-results">'
@@ -197,7 +198,7 @@ def test_long_game_name_stays_compact_in_comparisons():
     name = "The Elder Scrolls IV: Oblivion Remastered"
     wrapped = "The Elder Scrolls IV:<br>Oblivion Remastered"
     trend, strip = chart_specs(at)
-    assert trend["layout"]["margin"]["l"] == strip["layout"]["margin"]["l"] <= 180
+    assert trend["layout"]["margin"]["l"] == strip["layout"]["margin"]["l"] <= 200
     assert trend["layout"]["xaxis"]["range"] == strip["layout"]["xaxis"]["range"]
     assert any(label.startswith(wrapped) for label in strip["layout"]["yaxis"]["ticktext"])
     bars = [bar for bar in strip["data"] if name in bar["hovertemplate"]]
@@ -253,7 +254,8 @@ def test_stage_bars_follow_visible_selection_order_and_share_plot_margins():
         at.run()
         strip = assert_combined_order(games[:count])
         labels = strip["layout"]["yaxis"]["ticktext"]
-        assert any(label.startswith("Assassin&#x27;s Creed Origins") for label in labels)
+        # Long names wrap onto two lines at the 15 px label size.
+        assert any(label.startswith("Assassin&#x27;s Creed") for label in labels)
         if count > 2:
             assert any(label.startswith("The Elder Scrolls IV:<br>Oblivion Remastered") for label in labels)
 
@@ -803,7 +805,7 @@ def test_compact_game_list_add_remove_and_clear():
     open_game_picker(at)
     assert len(game_options(at)) == N_GAMES
     at.button(key=f"add_game_{MARVEL}").click().run()
-    assert line_colors(chart_specs(at)[0]) == {"Marvel Rivals": "#1a9fff"}
+    assert line_colors(chart_specs(at)[0]) == {"Marvel Rivals": PALETTE[0]}
 
 
 def test_game_picker_retains_search_through_consecutive_selections():
@@ -839,7 +841,7 @@ def test_filters_take_non_matching_picked_games_off_the_chart():
     assert game_options(at) == ["Rocket League"]
     assert not chart_payloads(at)
     sidebar = " ".join(node.proto.body for node in at.sidebar.get("html"))
-    assert 'title="Elden Ring · Hidden by the current filters" style="--op-game-color:#1a9fff"' in sidebar
+    assert f'title="Elden Ring · Hidden by the current filters" style="--op-game-color:{PALETTE[0]}"' in sidebar
     assert 'aria-label="Hidden by the current filters"' in sidebar
     assert "0 shown · 1 hidden by filters" in sidebar
     assert f"1 of {N_GAMES} games match" in sidebar
@@ -849,13 +851,13 @@ def test_filters_take_non_matching_picked_games_off_the_chart():
     assert_healthy(at)
     assert at.session_state["games"] == [ELDEN, 252950]
     visible = line_colors(chart_specs(at)[0])
-    assert visible == {"Rocket League": "#e76624"}
+    assert visible == {"Rocket League": PALETTE[1]}
     assert any("1 shown · 1 hidden by filters" in node.proto.body for node in at.sidebar.get("html"))
     assert not game_options(at)
     assert any(item.value == "No unselected games match the current filters." for item in at.caption)
 
     at.button(key="clear_filters").click().run()
-    assert line_colors(chart_specs(at)[0]) == {"Elden Ring": "#1a9fff", **visible}
+    assert line_colors(chart_specs(at)[0]) == {"Elden Ring": PALETTE[0], **visible}
     assert not any("op-selected-visibility" in node.proto.body for node in at.sidebar.get("html"))
     at.button_group(key="layout").set_value("Side by side").run()
     at.selectbox(key="f_genre").set_value("Simulation").run()

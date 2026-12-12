@@ -1,11 +1,13 @@
 [theme]
-# Steam's store colors: navy background, blue-grey text, Steam's interface blue.
+# Steam's store colors, a step greyer: a dark slate background and blue-grey text.
+# Controls are neutral (light grey) so color is kept for the data; links stay blue.
 base = "dark"
-primaryColor = "#1a9fff"
-backgroundColor = "#1b2838"
-secondaryBackgroundColor = "#223449"
+primaryColor = "#dce5ee"
+linkColor = "#66c0f4"
+backgroundColor = "#1a2029"
+secondaryBackgroundColor = "#232b36"
 textColor = "#c7d5e0"
 font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap"
 headingFont = "Barlow Condensed:https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap"
-borderColor = "#2a3f55"
+borderColor = "#2e3742"
 baseRadius = "4px"
