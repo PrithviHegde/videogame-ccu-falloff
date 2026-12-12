@@ -5,6 +5,8 @@ stories.py, data/story_events.csv and data/steamcharts_monthly.csv are edited by
 hand, so some of these only exist to fail a pull request early when an edit
 can't be read.
 """
+from dataclasses import replace
+import json
 import math
 import re
 from pathlib import Path
@@ -17,7 +19,9 @@ import narratives
 import storyboard
 from build_history_data import HISTORY_GAMES
 from build_launch_data import GAMES
-from stories import EVENT_TYPES, HISTORY, MONTHLY, RANKING, SOON, STORIES
+from stories import (
+    EVENT_TYPES, HISTORY, HISTORY_COMPARE_SLIDE, MONTHLY, RANKING, RANKING_SLIDES, SOON, STORIES,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_FILE = str(ROOT / "app.py")
@@ -87,6 +91,15 @@ def test_prose_and_name_helpers():
     assert narratives.times(47.4, 1) == "47×"
 
 
+def test_resolve_writeup_supports_overrides_auto_token_and_hiding():
+    assert storyboard.resolve_writeup("Auto text.", "launches", {}) == "Auto text."
+    assert storyboard.resolve_writeup("Auto text.", "launches", {"launches": "Bespoke text."}) == "Bespoke text."
+    assert (storyboard.resolve_writeup("Auto text.", "launches", {"launches": "{auto}\n\nMore detail."})
+            == "Auto text.\n\nMore detail.")
+    assert storyboard.resolve_writeup("Auto text.", "launches", {"launches": "   "}) == ""
+    assert storyboard.resolve_writeup("Conclusion.", None, {"launches": "Ignored"}) == "Conclusion."
+
+
 def test_run_turns_daily_rows_into_monthly_peaks():
     dates = pd.date_range("2022-01-30", periods=5)        # 2 days in Jan, 3 in Feb
     run = narratives.Run(pd.DataFrame({"date": dates, "players": [5.0, 9.0, 4.0, 7.0, 6.0]}))
@@ -148,6 +161,11 @@ def test_stories_use_known_games():
         unknown = set(story.games) - set(known)
         assert not unknown, f"{story.id}: AppIDs {unknown} are not in the build script's game list"
         assert story.kind in (RANKING, HISTORY, MONTHLY, SOON)
+        valid_keys = (set(RANKING_SLIDES) if story.kind == RANKING
+                      else (set(story.games) | {HISTORY_COMPARE_SLIDE}) if story.kind == HISTORY
+                      else set())
+        bad_keys = set(story.writeups) - valid_keys
+        assert not bad_keys, f"{story.id}: invalid writeups keys {bad_keys} (valid: {valid_keys})"
     assert len({s.id for s in STORIES}) == len(STORIES)
 
 
@@ -241,6 +259,14 @@ def page_text(at: AppTest) -> str:
     return "\n".join(m.value for m in at.markdown)
 
 
+def story_figures(at: AppTest) -> list[dict]:
+    return [
+        json.loads(node.proto.json)["figure"] if node.type == "bidi_component"
+        else json.loads(node.proto.spec)
+        for node in at if node.type in ("bidi_component", "plotly_chart")
+    ]
+
+
 def test_dashboard_is_still_the_first_tab():
     at = AppTest.from_file(APP_FILE, default_timeout=180).run()
     assert_healthy(at)
@@ -276,11 +302,16 @@ def test_every_story_renders_with_its_expected_writeups():
         text = page_text(at)
         if story.kind == RANKING:
             assert sections(at)
-            assert "What you're looking at" not in text and "Highlights" not in text
+            assert "had the biggest crowd" in text
+            assert "The lines show each game's 7-day average" not in text
+            assert "**⚑ " not in text
             assert not re.search(r"^\s*[-*] ", text, re.M), "ranking writeups have no bullet lists"
         elif story.kind == HISTORY:
             assert text.count("**In short:**") == len(story.games) + 1
-            assert text.count("**Key moments**") == len(story.games)
+            if story.concise_writeups:
+                assert "**Key moments**" not in text
+            else:
+                assert text.count("**Key moments**") == len(story.games)
 
 
 def test_story_navigation_keeps_selection_on_rerun_and_tab_switch():
@@ -340,8 +371,12 @@ def test_deep_dive_marks_events_as_flags_with_no_draft_warning(events):
     assert_healthy(at)
     assert not [c for c in at.caption if "drafts" in c.value]
     story = next(s for s in STORIES if s.id == "peaks")
-    lines = page_text(at).count("- **⚑ ")                      # one key-moment line per flag
+    lines = page_text(at).count("- **⚑ ")                      # Story 3 keeps its Key moments list by default
     assert lines == int(events["appid"].isin(story.games).sum())
+    badges = [a for fig in story_figures(at) for a in fig["layout"].get("annotations", [])
+              if a.get("text", "").startswith("<b>⚑ ")]
+    assert len(badges) == int(events["appid"].isin(story.games).sum())
+    assert all(a.get("hovertext") for a in badges)
 
 
 def test_flag_chart_has_a_badge_per_event_and_room_above_the_curve(app, history, events):
@@ -389,13 +424,56 @@ def test_placeholder_story_has_no_pages():
     assert not [m for m in at.markdown if 'class="op-section"' in m.value]
 
 
-def test_story_shows_peak_flag_highlights():
+def test_story_shows_peak_flag_tooltips_without_below_chart_text():
     at = story_tab()
     at.button_group(key="story").set_value("free").run()
     assert_healthy(at)
     md = " ".join(m.value for m in at.markdown)
-    assert "⚑ Marvel Rivals — Season 1" in md
-    assert "⚑ Marvel Rivals — Season 2" in md
+    assert "Lost Ark" in md                                    # concise chart takeaway remains
+    assert "⚑ Marvel Rivals — Season 1" not in md              # peak marker lines stay out of writeups
+    assert "⚑ Marvel Rivals — Season 2" not in md
+    annotations = [a for fig in story_figures(at) for a in fig["layout"].get("annotations", [])]
+    assert any(a.get("text") == "<b>⚑ Season 1</b>" and "Marvel Rivals · ⚑ Season 1" in a.get("hovertext", "")
+               for a in annotations)
+    assert any(a.get("text") == "<b>⚑ Season 2</b>" and "Marvel Rivals · ⚑ Season 2" in a.get("hovertext", "")
+               for a in annotations)
+
+
+def test_history_concise_opt_in_and_bespoke_writeup_overrides(monkeypatch, events):
+    patched = [
+        replace(
+            s,
+            writeups={
+                "launches": "Custom launch narrative for our group.",
+                "falloff": "{auto}\n\nExtra bespoke commentary on falloff.",
+                "settled": "",
+            },
+        ) if s.id == "singleplayer"
+        else replace(s, concise_writeups=True) if s.id == "peaks"
+        else s
+        for s in STORIES
+    ]
+    monkeypatch.setattr(storyboard, "STORIES", patched)
+
+    at = story_tab()                                           # Story 1 with bespoke overrides
+    assert_healthy(at)
+    sp_text = page_text(at)
+    assert "Custom launch narrative for our group." in sp_text
+    assert "had the biggest crowd" not in sp_text              # launches auto text replaced
+    assert "The steepest falloff belongs to" in sp_text        # {auto} kept on falloff
+    assert "Extra bespoke commentary on falloff." in sp_text
+    assert "settling at" not in sp_text                        # settled box hidden via ""
+
+    at.button_group(key="story").set_value("peaks").run()      # Story 3 with concise_writeups=True
+    assert_healthy(at)
+    peaks_story = next(s for s in patched if s.id == "peaks")
+    peaks_text = page_text(at)
+    assert peaks_text.count("**In short:**") == len(peaks_story.games) + 1
+    assert "**Key moments**" not in peaks_text
+    assert "- **⚑ " not in peaks_text
+    badges = [a for fig in story_figures(at) for a in fig["layout"].get("annotations", [])
+              if a.get("text", "").startswith("<b>⚑ ")]
+    assert len(badges) == int(events["appid"].isin(peaks_story.games).sum())
 
 
 def test_story_conclusion_renders_only_when_configured():
@@ -412,8 +490,6 @@ def test_story_conclusion_renders_only_when_configured():
 
 
 def test_clicking_a_game_on_a_story_chart_focuses_it():
-    import json
-
     from conftest import send_chart_event
 
     at = story_tab()                                  # Story 1, page 1: several games

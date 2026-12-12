@@ -1,15 +1,11 @@
-"""The Data Story tab: each story is one scrolling article, with the writeup
-under every chart.
+"""The Data Story tab: each story is one scrolling article, with a takeaway
+box under every chart (concise by default on ranking stories, or full multi-part
+writeups when `concise_writeups=False` as on Story 3).
 
 `lib` is the app module (app.py). It's passed in, not imported, because app.py
 is the page script: importing it here would run the whole page again. Only
 the helpers that need `lib` take it; the rest (flag layout, event
 preparation, text) are plain functions that can be tested alone.
-
-Writeups are built from the numbers so they stay right when the data or the game
-list changes. The ranking stories write a few paragraphs of prose. Story 3's deep
-dives have "In short", a "Key moments" line per ⚑ flag on the chart, and "The
-trend" as short points (see narratives.py).
 """
 from __future__ import annotations
 
@@ -27,7 +23,7 @@ import streamlit as st
 
 import multiplayer_story
 import narratives
-from stories import HISTORY, MONTHLY, RANKING, SOON, STORIES, Story
+from stories import HISTORY, HISTORY_COMPARE_SLIDE, MONTHLY, RANKING, SOON, STORIES, Story
 
 ROOT = Path(__file__).resolve().parent
 EVENTS_PATH = ROOT / "data" / "story_events.csv"
@@ -66,10 +62,11 @@ LINEAR, LOG = "Linear", "Log"
 class Slide:
     title: str
     figs: list[go.Figure]
-    body: str                           # the writeup: paragraphs of markdown
-    notes: str = ""                     # small print under the writeup: events and sources
+    body: str = ""                      # the writeup: paragraphs of markdown
+    notes: str = ""                     # optional small print under body
     scale: tuple[str, str] | None = None   # (session key, default) for a linear/log switch
     content: Callable[[], None] | None = None   # draws the section itself (Multiplayer Longevity)
+    id: str | int | None = None         # slide key for story.writeups overrides
 
 
 @dataclass
@@ -83,6 +80,7 @@ class Ctx:
     days: int
     peaks: pd.DataFrame | None = None
     focus: int | None = None      # the game clicked into focus (as on the dashboard)
+    concise: bool = True
 
     @property
     def clickable(self) -> bool:
@@ -124,7 +122,7 @@ def date_text(d: pd.Timestamp) -> str:
 
 
 def peak_line(game_name: str, p: Any, single_game: bool = False) -> str:
-    """One peak flag's line in a slide writeup."""
+    """One peak flag's line in a full (non-concise) slide writeup."""
     who = f"⚑ {p.label}" if single_game else f"⚑ {game_name} — {p.label}"
     count = f" · {p.players:,.0f} players" if pd.notna(p.players) else ""
     head = f"**{who}** ({day_text(int(p.day))}, {date_text(p.peak_date)}{count})"
@@ -146,6 +144,18 @@ def peak_highlights(c: Ctx, appids: list[int] | None = None) -> list[str]:
     order = {a: idx for idx, a in enumerate(shown)}
     sub = sub.assign(_ord=sub["appid"].map(order)).sort_values(["_ord", "day"])
     return [peak_line(c.name(int(p.appid)), p, single_game=single) for p in sub.itertuples()]
+
+
+def resolve_writeup(auto: str, slide_id: str | int | None,
+                    writeups: dict[str | int, str]) -> str:
+    """Return the bespoke override for `slide_id` (expanding `{auto}` if used),
+    or `auto` when no override is configured."""
+    if slide_id is None or slide_id not in writeups:
+        return auto.strip()
+    custom = writeups[slide_id]
+    if "{auto}" in custom:
+        return custom.replace("{auto}", auto.strip()).strip()
+    return custom.strip()
 
 
 # ----------------------------- ranking slides -----------------------------
@@ -191,9 +201,14 @@ def launches(c: Ctx) -> Slide:
     second = (f"{join_names(late)} didn't reach {'its' if len(late) == 1 else 'their'} busiest day "
               "until after launch week." if late
               else "Every game hit its busiest day within launch week (days 0–6).")
-    third = ("The lines show each game's 7-day average of its daily peak players, so they sit a "
-             "little below the single-day peaks quoted above; the biggest launches sit highest.")
-    return Slide("How big were the launches?", [fig], prose(f"{first} {second}", third, *peak_highlights(c)))
+    takeaway = f"{first} {second}"
+    if c.concise:
+        body = takeaway
+    else:
+        third = ("The lines show each game's 7-day average of its daily peak players, so they sit a "
+                 "little below the single-day peaks quoted above; the biggest launches sit highest.")
+        body = prose(takeaway, third, *peak_highlights(c))
+    return Slide("How big were the launches?", [fig], body, id="launches")
 
 
 def same_scale(c: Ctx) -> Slide:
@@ -215,7 +230,6 @@ def same_scale(c: Ctx) -> Slide:
         figs.append(strip)
     falling = [i for i in c.ids if c.stages[i]["has_falloff"]]
     best = max(c.ids, key=lambda i: c.stages[i]["end_vs_launch"])
-    first = ""
     if falling:
         worst = max(falling, key=lambda i: c.stages[i]["lost_pct"])
         first = (f"Once every game is measured against its own busiest day, **{c.name(worst)}** "
@@ -229,9 +243,14 @@ def same_scale(c: Ctx) -> Slide:
         lost, spans = [c.stages[i]["lost_pct"] for i in c.ids], [c.stages[i]["falloff_days"] for i in c.ids]
         second = (f"All {len(c.ids)} lost at least {min(lost):.0f}% of their players before the curve "
                   f"levelled off, which took between {min(spans)} and {max(spans)} days.")
-    third = ("The bars under the chart mark each game's stages on the same days axis: growth, "
-             "falloff, then the level it settles at." if several else "")
-    return Slide("Same scale: how fast did players leave?", figs, prose(f"{first} {second}", third, *peak_highlights(c)))
+    takeaway = f"{first} {second}".strip()
+    if c.concise:
+        body = takeaway
+    else:
+        third = ("The bars under the chart mark each game's stages on the same days axis: growth, "
+                 "falloff, then the level it settles at." if several else "")
+        body = prose(takeaway, third, *peak_highlights(c))
+    return Slide("Same scale: how fast did players leave?", figs, body, id="same_scale")
 
 
 def falloff(c: Ctx) -> Slide:
@@ -254,10 +273,15 @@ def falloff(c: Ctx) -> Slide:
     steady = [f"**{c.name(i)}**" for i in c.ids if i not in falling]
     second = (f"{join_names(steady)} had no clear falloff: under {lib.MIN_FALLOFF_PCT}% lost, or "
               "still growing." if steady else "")
-    third = ("Each bar is the share of players a game lost between its busiest point and the day its "
-             "decline levelled off, the bend where the curve stops falling fast; the label adds how "
-             "many days that took.")
-    return Slide("How much did each game lose?", [fig], prose(f"{first} {second}", third))
+    takeaway = f"{first} {second}".strip()
+    if c.concise:
+        body = takeaway
+    else:
+        third = ("Each bar is the share of players a game lost between its busiest point and the day its "
+                 "decline levelled off, the bend where the curve stops falling fast; the label adds how "
+                 "many days that took.")
+        body = prose(takeaway, third)
+    return Slide("How much did each game lose?", [fig], body, id="falloff")
 
 
 def settled(c: Ctx) -> Slide:
@@ -265,7 +289,6 @@ def settled(c: Ctx) -> Slide:
     pct = {i: c.stages[i]["end_vs_launch"] for i in c.ids}
     texts = {i: f"{pct[i]:.0f}% of launch week · ≈ {lib.compact(c.stages[i]['settled'])} players"
              for i in c.ids}
-    s0 = c.stages[c.ids[0]]
     fig = ranked_bars(c, pct, texts, "Players at the end vs. launch week", ref=100)
     best, worst = max(c.ids, key=pct.get), min(c.ids, key=pct.get)
     first = f"**{c.name(best)}** held on best, settling at {texts[best]}."
@@ -273,10 +296,16 @@ def settled(c: Ctx) -> Slide:
         first += f" **{c.name(worst)}** kept the least, at {texts[worst]}."
     above = [f"**{c.name(i)}**" for i in c.ids if pct[i] >= 100]
     second = (f"{join_names(above)} ended above launch-week levels." if above else "")
-    third = (f"The bars compare each game's average daily peak over days {s0['tail_start']}–"
-             f"{s0['last_day']} with launch week (days 0–6). The dashed line marks 100%: the same "
-             "crowd as launch week.")
-    return Slide("Where did they settle?", [fig], prose(f"{first} {second}", third))
+    takeaway = f"{first} {second}".strip()
+    if c.concise:
+        body = takeaway
+    else:
+        s0 = c.stages[c.ids[0]]
+        third = (f"The bars compare each game's average daily peak over days {s0['tail_start']}–"
+                 f"{s0['last_day']} with launch week (days 0–6). The dashed line marks 100%: the same "
+                 "crowd as launch week.")
+        body = prose(takeaway, third)
+    return Slide("Where did they settle?", [fig], body, id="settled")
 
 
 def one_by_one(c: Ctx) -> Slide:
@@ -287,10 +316,14 @@ def one_by_one(c: Ctx) -> Slide:
     runs = [f"**{c.name(i)}** went from a peak of {c.peak_text(i)} to a settled level of about "
             f"{lib.compact(c.stages[i]['settled'])}" for i in c.ids]
     first = "; ".join(runs) + "."
-    second = ("Each game is on its own vertical scale here, in real player counts, so compare the "
-              "shapes rather than the heights. Its stages are shaded: growth in blue, falloff in "
-              "red, settled in green.")
-    return Slide("One game at a time", [fig], prose(first, second, *peak_highlights(c)))
+    if c.concise:
+        body = first
+    else:
+        second = ("Each game is on its own vertical scale here, in real player counts, so compare the "
+                  "shapes rather than the heights. Its stages are shaded: growth in blue, falloff in "
+                  "red, settled in green.")
+        body = prose(first, second, *peak_highlights(c))
+    return Slide("One game at a time", [fig], body, id="one_by_one")
 
 
 def ranking_slides(c: Ctx) -> list[Callable[[], Slide]]:
@@ -309,6 +342,7 @@ class HCtx:
     colors: dict
     events: pd.DataFrame
     log_games: frozenset
+    concise: bool = False
 
     def series(self, appid: int) -> pd.DataFrame:
         return self.history[self.history["appid"].eq(appid)].sort_values("date")
@@ -500,13 +534,17 @@ def game_history(c: HCtx, appid: int) -> Slide:
     key = f"scale_{appid}"
     default = LOG if appid in c.log_games else LINEAR
     log = st.session_state.get(key, default) == LOG
-    ev = c.events[c.events["appid"].eq(appid)]
     run = narratives.Run(s)
-    moments = [narratives.moment(run, e) for e in ev.itertuples()]
-    body = writeup_markdown(narratives.write(appid, name, run), moments)
-    notes = source_notes(s["granularity"].iloc[0] == "monthly", narratives.SOURCES.get(appid, []))
+    w = narratives.write(appid, name, run)
+    if c.concise:
+        body, notes = f"**In short:** {w.summary}", ""
+    else:
+        ev = c.events[c.events["appid"].eq(appid)]
+        moments = [narratives.moment(run, e) for e in ev.itertuples()]
+        body = writeup_markdown(w, moments)
+        notes = source_notes(s["granularity"].iloc[0] == "monthly", narratives.SOURCES.get(appid, []))
     return Slide(narratives.TITLES.get(appid, name), [history_figure(c, appid, log)], body, notes,
-                 scale=(key, default))
+                 scale=(key, default), id=appid)
 
 
 def compare_games(c: HCtx) -> Slide:
@@ -514,7 +552,7 @@ def compare_games(c: HCtx) -> Slide:
     runs = {c.names[a]: narratives.Run(c.series(a)) for a in c.ids}
     fig = go.Figure()
     for a in c.ids:
-        run = narratives.Run(c.series(a))
+        run = runs[c.names[a]]
         m = run.monthly
         years = [(d - m.index[0]).days / 365.25 for d in m.index]
         share = 100 * m / m.max()
@@ -528,10 +566,15 @@ def compare_games(c: HCtx) -> Slide:
                      tickfont=dict(color=lib.MUTED))
     fig.update_yaxes(title="Share of the game's best month", ticksuffix="%", range=[0, 105],
                      gridcolor=lib.GRID, zeroline=False, tickfont=dict(color=lib.MUTED))
-    notes = ("Each line starts at the game's first month on its chart: Skyrim's data begins in July "
-             "2012, eight months after release, and Red Dead Online's with its standalone launch.")
-    return Slide("Side by side: against each game's best month", [fig],
-                 writeup_markdown(narratives.compare(runs), []), notes)
+    w = narratives.compare(runs)
+    if c.concise:
+        body, notes = f"**In short:** {w.summary}", ""
+    else:
+        body = writeup_markdown(w, [])
+        notes = ("Each line starts at the game's first month on its chart: Skyrim's data begins in July "
+                 "2012, eight months after release, and Red Dead Online's with its standalone launch.")
+    return Slide("Side by side: against each game's best month", [fig], body, notes,
+                 id=HISTORY_COMPARE_SLIDE)
 
 
 def history_slides(c: HCtx) -> list[Callable[[], Slide]]:
@@ -579,8 +622,8 @@ def conclusion_slide(story: Story) -> Slide:
 
 
 def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = None) -> None:
-    """The whole story as one scrolling article: each section (a former page) is
-    its heading, its chart(s), then its writeup, one after another."""
+    """The whole story as one scrolling article: each section is its heading and
+    its chart(s) (or standalone conclusion text when a slide has body text)."""
     all_builders = list(builders)
     if story.conclusion and story.conclusion.strip():
         all_builders.append(lambda: conclusion_slide(story))
@@ -598,10 +641,16 @@ def show_article(story: Story, builders: list[Callable[[], Slide]], lib: Any = N
                                      "climb from 1,000 to 10,000 looks as big as 10,000 to 100,000.")
             for k, fig in enumerate(slide.figs):
                 show_chart(lib, fig, f"story_{story.id}_{n}_{k}", f"focus_{story.id}")
-            with st.container(border=True):
-                st.markdown(slide.body)
-                if slide.notes:
-                    st.caption(slide.notes)
+            body = resolve_writeup(slide.body, slide.id, story.writeups)
+            keep_notes = (slide.id is None or slide.id not in story.writeups
+                          or "{auto}" in story.writeups[slide.id])
+            notes = slide.notes if (keep_notes and body) else ""
+            if body or notes:
+                with st.container(border=True):
+                    if body:
+                        st.markdown(body)
+                    if notes:
+                        st.caption(notes)
 
 
 def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
@@ -664,11 +713,12 @@ def render(lib: Any, data: pd.DataFrame, names: dict, stages: dict) -> None:
         if st.session_state.get(focus_key) not in ids:
             st.session_state[focus_key] = None
         c = Ctx(lib, data, names, stages, ids, colors, int(data["day"].max()) + 1, peaks=peaks,
-                focus=st.session_state[focus_key])
+                focus=st.session_state[focus_key], concise=story.concise_writeups)
         builders = ranking_slides(c)
     else:
         raw = load_events(EVENTS_PATH.stat().st_mtime_ns if EVENTS_PATH.is_file() else None)
         events = prepare_events(raw, history[history["appid"].isin(ids)], lib.REVIEWED)
-        hc = HCtx(lib, history, ids, story.games, colors, events, story.log_games)
+        hc = HCtx(lib, history, ids, story.games, colors, events, story.log_games,
+                  concise=story.concise_writeups)
         builders = history_slides(hc)
     show_article(story, builders, lib)
