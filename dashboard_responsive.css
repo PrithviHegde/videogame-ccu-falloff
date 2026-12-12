@@ -81,8 +81,8 @@
 .st-key-display_settings[data-testid="stVerticalBlock"]
   :is(button[data-variant="segmented_control"][data-selected]:not([data-disabled], :disabled),
       .op-axis-options label:has(input:checked)) {
-  background: #232f3c;
-  border-color: #5e9fdf;
+  background: #313b47;
+  border-color: #c7d5e0;
   color: #f4f7fa;
   font-weight: 600;
 }

@@ -195,10 +195,10 @@ st.markdown(
     .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
     .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
     .op-axis-options label:has(input:checked){
-      border-color:#5e9fdf;background:rgba(94,159,223,.1)
+      border-color:#dce5ee;background:rgba(220,229,238,.08)
     }
     .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
-    .op-axis-options label:has(input:focus-visible){outline:2px solid #5e9fdf;outline-offset:2px}
+    .op-axis-options label:has(input:focus-visible){outline:2px solid #dce5ee;outline-offset:2px}
     .op-axis-note{margin:.25rem 0 0;color:#8f98a0;font-size:.85rem;line-height:1.3}
     .st-key-chart_box .st-key-strip{margin-top:-.75rem}
     .op-stages{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
