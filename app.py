@@ -1852,22 +1852,16 @@ st.html("""
     .op-chart-title{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
       gap:8px 18px;margin:0;padding:4px 0 2px;line-height:1.1}
     .op-title-game{display:inline-flex;align-items:center;gap:12px;min-width:0}
-    .op-title-game img{height:38px;aspect-ratio:231/87;object-fit:cover;border-radius:4px;
-      box-shadow:0 2px 8px rgba(7,13,22,.45),0 0 0 1px rgba(255,255,255,.08);flex:none}
     .op-title-name{font-family:'Barlow Condensed',Figtree,sans-serif;font-weight:700;
       font-size:2rem;letter-spacing:.01em;color:var(--op-game-color);white-space:nowrap}
     .op-title-vs{font-family:Figtree,sans-serif;font-size:.95rem;font-weight:600;color:#8f98a0;
       text-transform:uppercase;letter-spacing:.06em}
-    .op-chart-title-few .op-title-game img{height:32px}
     .op-chart-title-few .op-title-name{font-size:1.6rem}
-    .op-chart-title-many .op-title-game{gap:8px}
-    .op-chart-title-many .op-title-game img{height:24px}
     .op-chart-title-many .op-title-name{font-size:1.3rem}
     .op-ab-hint-below{text-align:right;margin:2px 4px 0!important}
     .st-key-chart_toolbar .op-ab-hint{margin:0}
     @media (width <= 640px){
       .op-title-name{font-size:1.35rem!important}
-      .op-title-game img{height:24px!important}
     }
     .st-key-chart_toolbar button[aria-haspopup="dialog"]{
       position:relative;display:grid;place-items:center;width:100%;padding:0;
@@ -1974,20 +1968,14 @@ def select_game(appid: int) -> None:
             state["game_picker"] = False
 
 
-def capsule_url(appid: int) -> str:
-    """The game's small Steam store image (231x87)."""
-    return f"{STEAM_CAPSULE_ROOT}/{appid}/{STEAM_CAPSULE_FILES.get(appid, 'capsule_231x87.jpg')}"
-
-
 def chart_title(ids: list[int], names: dict, colors: dict) -> str:
-    """The chart's title: each game's Steam image and name, the name in its line
-    color, so the title doubles as the key to the lines. Centered above the chart."""
+    """The chart's title: each game's name in its line color, so the title doubles
+    as the key to the lines. Centered above the chart."""
     size = "one" if len(ids) == 1 else "few" if len(ids) == 2 else "many"
     games = []
     for appid in ids:
         games.append(
             f'<span class="op-title-game" style="--op-game-color:{colors[appid]}">'
-            f'<img src="{capsule_url(appid)}" alt="" loading="lazy">'
             f'<span class="op-title-name">{escape(names[appid])}</span></span>')
     joiner = '<span class="op-title-vs">vs</span>' if size == "few" else ""
     return (f'<h2 class="op-chart-title op-chart-title-{size}" aria-label="'
