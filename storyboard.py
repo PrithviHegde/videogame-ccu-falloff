@@ -453,7 +453,7 @@ def history_figure(c: HCtx, appid: int, log: bool) -> go.Figure:
             bgcolor=lib.tint(fill, .62), bordercolor=stroke, borderwidth=1.5, borderpad=4,
             font=dict(size=13, color=lib.HEADING, family=lib.FONT), hovertext=tip,
             hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                            font=dict(color="#1b2838", family=lib.FONT, size=13)))
+                            font=dict(color="#1a2029", family=lib.FONT, size=13)))
 
     # Headroom so the highest badges stay inside the chart: the tallest flag needs
     # its pointer plus a badge (~24 px) above the top of the curve.

@@ -152,7 +152,7 @@ def lifecycle_heatmap(histories: dict[int, pd.Series]) -> go.Figure:
                     tickvals=list(range(count)), ticktext=HEATMAP_LABELS)
     common = dict(x=list(range(1, 61)), y=names, text=tips,
                   hovertemplate="%{text}<extra></extra>", xgap=1, ygap=2, hoverongaps=False,
-                  hoverlabel=dict(bgcolor="#233548", bordercolor="#536a80", font=dict(color="#e7eff7")))
+                  hoverlabel=dict(bgcolor="#262e39", bordercolor="#56606b", font=dict(color="#e7eff7")))
     fig = go.Figure([
         go.Heatmap(z=np.where(missing, 1., np.nan), showscale=False,
                    colorscale=[[0, HEATMAP_MISSING], [1, HEATMAP_MISSING]], **common),
@@ -184,7 +184,7 @@ def fingerprint(appid: int, history: pd.Series, threshold: int) -> go.Figure:
             for i, (month, value, share, status) in enumerate(zip(after.index, after, shares, statuses), 1)
         ],
         hovertemplate="%{text}<extra></extra>",
-        hoverlabel=dict(bgcolor="#233548", bordercolor="#536a80", font=dict(color="#e7eff7")),
+        hoverlabel=dict(bgcolor="#262e39", bordercolor="#56606b", font=dict(color="#e7eff7")),
     ))
     fig.update_layout(
         title=dict(text=f"<b>{game.name}</b>", x=.5, xanchor="center", font=dict(size=18)),
@@ -249,7 +249,7 @@ def add_recovery_event_flag(lib, fig: go.Figure, x, y: float, label: str, tip: s
         font=dict(size=12, color=lib.HEADING, family=lib.FONT),
         hovertext=tip,
         hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                        font=dict(color="#1b2838", family=lib.FONT, size=13)),
+                        font=dict(color="#1a2029", family=lib.FONT, size=13)),
     )
 
 
@@ -390,8 +390,8 @@ def story_after_peak(histories, plot):
             .st-key-section_multiplayer_longevity_2 .st-key-page3_threshold {
                 align-self:center;
                 max-width:24rem;
-                background:#1a2939;
-                border:1px solid #364f66;
+                background:#1d232c;
+                border:1px solid #404b58;
                 border-radius:.75rem;
                 padding:.8rem .65rem .9rem;
                 margin:.25rem auto
@@ -413,11 +413,11 @@ def story_after_peak(histories, plot):
                 color:#e8f1f8
             }
             .st-key-section_multiplayer_longevity_2 .st-key-page3_threshold button p {font-size:1rem;font-weight:650}
-            .st-key-section_multiplayer_longevity_2 .st-key-page3_threshold button:hover {border-color:#9bcdf4;background:#314e67}
+            .st-key-section_multiplayer_longevity_2 .st-key-page3_threshold button:hover {border-color:#aab7c4;background:#3a4552}
             .st-key-section_multiplayer_longevity_2 .st-key-page3_threshold [data-testid="stButtonGroup"] button[data-selected] {
-                border-color:#9bcdf4;
-                background:#97c9ee;
-                color:#102638
+                border-color:#aab7c4;
+                background:#dce5ee;
+                color:#14191f
             }
             .st-key-section_multiplayer_longevity_2 .st-key-page3_fingerprints {container-type:inline-size}
             .st-key-section_multiplayer_longevity_2 .st-key-page3_fingerprints .st-key-page3_grid {
@@ -569,7 +569,7 @@ def recovery_drivers(pubg: pd.Series, events: pd.DataFrame) -> None:
         '.st-key-section_multiplayer_longevity_4 .recovery-drivers{container-type:inline-size}'
         '.st-key-section_multiplayer_longevity_4 .recovery-driver-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:1.75rem}'
         '.st-key-section_multiplayer_longevity_4 .recovery-driver{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:.65rem;'
-        'padding:.78rem 0;border-top:1px solid #344353}'
+        'padding:.78rem 0;border-top:1px solid #363f4a}'
         '.st-key-section_multiplayer_longevity_4 .recovery-driver:first-child{grid-column:1/-1}'
         f'.st-key-section_multiplayer_longevity_4 .recovery-driver-number,.st-key-section_multiplayer_longevity_4 .recovery-stats strong{{color:{RECOVERY_GOLD}}}'
         '.st-key-section_multiplayer_longevity_4 .recovery-driver-number{font-weight:750;font-size:1.35rem;line-height:1.2}'
@@ -621,7 +621,7 @@ def recovery_event_key(events: pd.DataFrame, visible: pd.Series) -> None:
             '}'
             '.st-key-section_multiplayer_longevity_4 .recovery-event-key h4{margin:0;font-size:1rem;padding:0}'
             '.st-key-section_multiplayer_longevity_4 .recovery-event-key ul{margin:.25rem 0 0;padding:0;list-style:none}'
-            '.st-key-section_multiplayer_longevity_4 .recovery-event-key li{padding:.45rem 0;border-bottom:1px solid #344353;font-size:.85rem;line-height:1.35}'
+            '.st-key-section_multiplayer_longevity_4 .recovery-event-key li{padding:.45rem 0;border-bottom:1px solid #363f4a;font-size:.85rem;line-height:1.35}'
             f'.st-key-section_multiplayer_longevity_4 .recovery-event-key a{{color:{RECOVERY_GOLD};overflow-wrap:anywhere}}'
             '.st-key-section_multiplayer_longevity_4 .recovery-event-key span{display:block;color:#b8c7d6}'
             '</style>'

@@ -81,13 +81,16 @@ MIN_FALLOFF_PCT = 25     # smaller drops after the top are not called a falloff
 INK = "#c7d5e0"          # Steam's body text
 MUTED = "#8f98a0"        # Steam's secondary text
 TICK = "#aab7c4"         # axis tick labels: ~7:1 contrast on the navy background (MUTED is ~5:1)
-GRID = "#24364a"
+GRID = "#29313b"
 HEADING = "#ffffff"
-PANEL = "#16202d"        # Steam's content panels
+PANEL = "#151a21"        # Steam's content panels
 FONT = "Figtree, Arial, sans-serif"
 DISPLAY_FONT = "'Barlow Condensed', Figtree, sans-serif"
 # Categorical colors shared by the dashboard and Storyboard.
-PALETTE = ["#1a9fff", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#5ba32b", "#9887ef", "#eb6263"]
+# Same 8 validated colors, reordered (Dec 11, 2026): teal first, so the default
+# game's line doesn't match the interface or blend into a stage band (blue growth,
+# orange falloff, tan settled); blue is third.
+PALETTE = ["#00a888", "#e76624", "#1a9fff", "#e24d8b", "#d28e05", "#9887ef", "#5ba32b", "#eb6263"]
 MAX_GAMES = len(PALETTE)
 # The sidebar's "Launch price and game type are draft fields" warning. Off for the
 # presentation (Dec 10, 2026): the values are mostly checked, though the CSV's
@@ -125,20 +128,20 @@ st.markdown(
     """
     <style>
     [data-testid="stApp"]{color:#c7d5e0;
-      background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(62,126,167,.28) 0%, rgba(27,40,56,0) 70%), #1b2838}
+      background:radial-gradient(ellipse 90% 55% at 55% -12%, rgba(120,138,158,.13) 0%, rgba(26,32,41,0) 70%), #1a2029}
     [data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:transparent}
     /* The chart comes first: narrow side padding (Streamlit's is ~5rem) and a wide cap. */
     .block-container{max-width:1400px;padding:1.4rem 2rem 1rem}
     [data-testid="stMain"] [data-testid="stVerticalBlock"]{gap:.75rem}
     .block-container:has(.op-hero){
-      --op-panel-bg:#16202d;--op-panel-border:#2a3f55;--op-panel-radius:.5rem;
+      --op-panel-bg:#151a21;--op-panel-border:#2e3742;--op-panel-radius:.5rem;
       --op-panel-padding:clamp(.65rem,1.2vw,.95rem);--op-panel-shadow:0 3px 12px rgba(7,13,22,.24);
       --op-hero-gap:14px
     }
     .block-container:has(.op-hero) > [data-testid="stVerticalBlock"]{gap:.65rem}
     h1,h2,h3,h4{color:#ffffff!important;letter-spacing:-.01em}
     div[data-testid="stVerticalBlockBorderWrapper"]{
-      background:#16202d;border:1px solid rgba(255,255,255,.06)!important;
+      background:#151a21;border:1px solid rgba(255,255,255,.06)!important;
       border-radius:4px!important;box-shadow:0 1px 0 rgba(0,0,0,.25)
     }
     [data-testid="stCaptionContainer"] p{color:#8f98a0;font-size:.92rem}
@@ -154,7 +157,7 @@ st.markdown(
        instead of ~12 px to its left. */
     [data-testid="stSidebarCollapseButton"]{transform:translateX(12px)}
     .op-mast{display:flex;align-items:center;gap:12px;padding:0 0 10px;margin-bottom:0;
-      border-bottom:1px solid #2a3f55}
+      border-bottom:1px solid #2e3742}
     .op-logo{width:38px;height:38px;flex:none}
     .op-word{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.75rem;font-weight:700;
       letter-spacing:.06em;text-transform:uppercase;color:#ffffff;line-height:1}
@@ -169,7 +172,7 @@ st.markdown(
       font-weight:700;letter-spacing:.005em;line-height:1.15}
     /* Data Story: each story is one article; sections are separated by a rule. */
     .op-section{font-family:'Barlow Condensed',Figtree,sans-serif;font-size:1.75rem;color:#ffffff;
-      font-weight:700;line-height:1.15;border-top:1px solid #2a3f55;padding-top:1.4rem;margin-top:1.2rem}
+      font-weight:700;line-height:1.15;border-top:1px solid #2e3742;padding-top:1.4rem;margin-top:1.2rem}
     [data-testid="stMarkdownContainer"]:has(> .op-section){margin-bottom:0!important}
     [data-testid="stWidgetLabel"] p,[data-testid="stWidgetLabel"] label{font-size:1rem!important;
       color:#c7d5e0!important}
@@ -186,16 +189,16 @@ st.markdown(
     .op-axis-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
     .op-axis-options label{
       position:relative;display:grid;place-items:center;
-      border:1px solid #2a3f55;background:#1b2838
+      border:1px solid #2e3742;background:#1a2029
     }
     .op-axis-options label:first-child{border-radius:4px 0 0 4px}
     .op-axis-options label:last-child{border-inline-start:0;border-radius:0 4px 4px 0}
     .op-axis-options input{position:absolute;opacity:0;width:1px;height:1px}
     .op-axis-options label:has(input:checked){
-      border-color:#1a9fff;background:rgba(26,159,255,.1)
+      border-color:#dce5ee;background:rgba(220,229,238,.08)
     }
     .op-axis-options label:has(input:disabled){color:#8f98a0;cursor:not-allowed}
-    .op-axis-options label:has(input:focus-visible){outline:2px solid #1a9fff;outline-offset:2px}
+    .op-axis-options label:has(input:focus-visible){outline:2px solid #dce5ee;outline-offset:2px}
     .op-axis-note{margin:.25rem 0 0;color:#8f98a0;font-size:.85rem;line-height:1.3}
     .st-key-chart_box .st-key-strip{margin-top:-.75rem}
     .op-stages{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto minmax(0,1fr);
@@ -227,17 +230,17 @@ st.markdown(
       color:#a7b3bf;font-size:.82rem}
     .op-ab-help{position:relative}
     .op-ab-help summary{display:grid;place-items:center;list-style:none;width:20px;height:20px;
-      border:1px solid #53687d;border-radius:50%;color:#c7d5e0;cursor:pointer}
+      border:1px solid #56606b;border-radius:50%;color:#c7d5e0;cursor:pointer}
     .op-ab-help summary::-webkit-details-marker{display:none}
     .op-ab-tooltip{position:absolute;z-index:2;inset-inline-end:0;top:calc(100% + 4px);
-      width:min(16rem,70vw);padding:7px 9px;background:#16202d;border:1px solid #53687d;
+      width:min(16rem,70vw);padding:7px 9px;background:#151a21;border:1px solid #56606b;
       border-radius:6px;box-shadow:var(--op-panel-shadow);color:#c7d5e0;line-height:1.4}
     .op-ab-hint{margin:5px 0 0;color:#a7b3bf;font-size:.82rem;line-height:1.3}
     .op-ab-table-wrap{overflow-x:auto}
     .op-ab-results{width:100%;border-collapse:collapse;color:#b9c8d6;font-size:.87rem;
       line-height:1.35;font-variant-numeric:tabular-nums}
     .op-ab-results th,.op-ab-results td{
-      padding:4px clamp(.3rem,1vw,.65rem);border-bottom:1px solid #2a3f55;
+      padding:4px clamp(.3rem,1vw,.65rem);border-bottom:1px solid #2e3742;
       text-align:right;white-space:nowrap
     }
     .op-ab-results th{font-weight:600}
@@ -251,9 +254,9 @@ st.markdown(
     section[data-testid="stSidebar"]{background:#171a21;border-right:1px solid #0e1116}
     [data-testid="stSidebarHeader"]{height:2.25rem;min-height:0;padding:.5rem 1rem 0;margin:0}
     [data-testid="stSidebarUserContent"]{padding-top:0}
-    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2a3f55}
+    section[data-testid="stSidebar"] hr{margin:.5rem 0 .25rem;border-color:#2e3742}
     /* Tabs styled like Steam's store navigation. */
-    [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2a3f55}
+    [data-testid="stTabs"] [role="tablist"]{gap:6px;border-bottom:1px solid #2e3742}
     [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
       text-transform:uppercase;letter-spacing:.08em;font-size:.95rem!important;font-weight:700}
     [data-testid="stTabs"] [role="tab"]{color:#8f98a0;padding:0 14px 6px}
@@ -790,7 +793,7 @@ def base_layout(fig: go.Figure, height: int | None) -> None:
         margin=dict(l=10, r=10, t=12, b=6), height=height, hovermode="closest",
         # Light hover card with dark text, like Steam's game hover cards.
         hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                        font=dict(color="#1b2838", family=FONT, size=14)),
+                        font=dict(color="#1a2029", family=FONT, size=14)),
         # Legends in one place on every chart: top left, above the plot.
         legend=dict(orientation="h", x=0, xanchor="left", y=1.02, yanchor="bottom", title=""),
         # No transition animation: when a game is added, the chart changes size and
@@ -1159,7 +1162,7 @@ def add_peak_flags(fig: go.Figure, game: pd.DataFrame, game_peaks: pd.DataFrame 
             font=dict(size=13, color=HEADING, family=FONT),
             hovertext=tip,
             hoverlabel=dict(bgcolor="#c6d4df", bordercolor="#c6d4df",
-                            font=dict(color="#1b2838", family=FONT, size=13)),
+                            font=dict(color="#1a2029", family=FONT, size=13)),
         )
         added = True
     return added
@@ -1679,7 +1682,7 @@ st.html("""
     <style>
     .st-key-game_picker button[aria-haspopup="dialog"]{
       height:2.5rem;min-height:2.5rem;padding:0;padding-inline:12px 8px;
-      border:1px solid #2a3f55;border-radius:4px;background:#223449;color:#F1F5F9;
+      border:1px solid #2e3742;border-radius:4px;background:#232b36;color:#F1F5F9;
       text-align:left
     }
     .st-key-game_picker button[aria-haspopup="dialog"]:enabled{border-color:#659bc5;background:#253e54}
@@ -1709,7 +1712,7 @@ st.html("""
        intrinsic content width from widening the panel beyond that minimum. */
     [role="dialog"]:has(.st-key-game_picker_content){
       width:min-content;contain:inline-size;padding:.25rem .25rem 8px;
-      border-color:#2a3f55;border-radius:4px;background:#1b2838
+      border-color:#2e3742;border-radius:4px;background:#1a2029
     }
     [role="dialog"] .st-key-game_picker_content{row-gap:10px}
     .st-key-game_query [data-testid="stTextInputRootElement"]{height:2rem}
@@ -1722,7 +1725,7 @@ st.html("""
     /* Background images keep failed loads in the same slot without a broken-image icon. */
     .st-key-game_results button::before{
       content:"";flex:0 0 80px;height:30px;border-radius:3px;
-      background:#2a3f55 var(--op-game-capsule,none) center / contain no-repeat
+      background:#2e3742 var(--op-game-capsule,none) center / contain no-repeat
     }
     /* Streamlit centers the label div and its nested flex span by default. */
     .st-key-game_results button > div{flex:1;width:auto;min-width:0;justify-content:flex-start}
@@ -1736,7 +1739,7 @@ st.html("""
       display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
       white-space:normal;overflow:hidden
     }
-    .st-key-game_results button:is(:hover,:focus-visible){background:#223449;color:#f4f7fa}
+    .st-key-game_results button:is(:hover,:focus-visible){background:#232b36;color:#f4f7fa}
     .st-key-game_results button:focus-visible{outline:1px solid #66c0f4;outline-offset:-2px}
     .st-key-game_controls .st-key-selected_games{gap:0}
     .st-key-selected_games :is(.st-key-selected_games_header,[class*="st-key-selected_game_row_"]){
@@ -1775,7 +1778,7 @@ st.html("""
       position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
     }
     .st-key-selected_games [class*="st-key-selected_game_row_"] button::after{content:"×";font-size:1.1rem}
-    .st-key-selected_games button:not(:disabled):is(:hover,:focus-visible){color:#e4edf5;background:#223449}
+    .st-key-selected_games button:not(:disabled):is(:hover,:focus-visible){color:#e4edf5;background:#232b36}
     /* Share the native pills label row with the reset action and retain its help icon. */
     .st-key-active_filters[data-testid="stVerticalBlock"]{
       display:grid;grid-template-columns:minmax(0,1fr);row-gap:5px
@@ -1797,7 +1800,7 @@ st.html("""
     }
     .st-key-active_filters button[data-variant="pills"]{
       height:auto;min-height:25px;min-width:24px;max-width:100%;padding:0 8px;
-      border-radius:999px;background:#223449;color:#e4edf5
+      border-radius:999px;background:#232b36;color:#e4edf5
     }
     .st-key-active_filters button[data-variant="pills"] p{
       display:flex;align-items:center;gap:4px;font-size:.8rem;line-height:1.25;
@@ -1826,7 +1829,7 @@ st.html("""
     .st-key-game_controls .st-key-f_price_range{--op-range-pill-space:4rem}
     :is(.st-key-game_controls,.st-key-dashboard_days) .op-range-value{
       display:block;margin-top:.1rem;padding:.15rem .45rem;border-radius:999px;
-      background:#223449;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
+      background:#232b36;color:#a7b3bf;font-size:.75rem;line-height:1rem;white-space:nowrap
     }
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderTickBar"]{display:none}
     .st-key-game_controls :is(.st-key-f_year_range,.st-key-f_price_range) [data-testid="stSliderThumbValue"]{

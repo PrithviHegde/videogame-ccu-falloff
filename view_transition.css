@@ -28,9 +28,9 @@
   height: clamp(180px, 38vh, 350px);
   border-radius: .45rem;
   background:
-    linear-gradient(#304355, #304355) 0 0 / min(36%, 18rem) 1.35rem no-repeat,
-    linear-gradient(#283b4e, #283b4e) 0 2.2rem / min(54%, 26rem) .7rem no-repeat,
-    linear-gradient(#223243, #223243) 0 4.2rem / 100% calc(100% - 4.2rem) no-repeat;
+    linear-gradient(#343e4a, #343e4a) 0 0 / min(36%, 18rem) 1.35rem no-repeat,
+    linear-gradient(#2e3742, #2e3742) 0 2.2rem / min(54%, 26rem) .7rem no-repeat,
+    linear-gradient(#252c37, #252c37) 0 4.2rem / 100% calc(100% - 4.2rem) no-repeat;
   opacity: 0;
   animation: op-show-skeleton 120ms ease-out 140ms forwards;
   pointer-events: none;
