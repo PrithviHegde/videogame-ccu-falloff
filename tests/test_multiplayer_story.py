@@ -89,7 +89,8 @@ def test_fingerprint_excludes_peak_and_missing_months_from_threshold_counts():
     assert len(fig.data[0].theta) == 36 and fig.layout.polar.angularaxis.direction == "clockwise"
     assert list(fig.data[0].marker.color[:5]) == ["#4bc687", mp.MISSING, mp.BELOW, "#4bc687", mp.BELOW]
     assert fig.data[0].marker.pattern.shape[1] == "/"
-    assert "50.0%" in fig.layout.annotations[0].text and "2 / 4 months" in fig.layout.annotations[0].text
+    center = fig.layout.annotations[0].text
+    assert "2 / 4" in center and "months" in center and "%" not in center   # months only, no %
     assert "March 2021 · Month +1" in fig.data[0].text[0]
     assert "Threshold status unavailable" in fig.data[0].text[1]
     assert "Below 50% of peak" in fig.data[0].text[2]
@@ -248,7 +249,7 @@ def test_all_monthly_sections_and_controls_use_deployment_snapshot(monkeypatch):
             assert trace["marker"]["color"].count("#4bc687") == hits
             assert trace["marker"]["color"].count("#657181") == 36 - hits
             center = ring["layout"]["annotations"][0]["text"]
-            assert f"{hits / 36:.1%}" in center and f"{hits} / 36 months" in center
+            assert f"{hits} / 36" in center and "months" in center and "%" not in center
 
     recovery = initial_figures[8]
     assert recovery["data"][0]["line"]["color"] == "#F0BF5A"

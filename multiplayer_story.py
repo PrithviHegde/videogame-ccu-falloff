@@ -148,7 +148,7 @@ def lifecycle_heatmap(histories: dict[int, pd.Series]) -> go.Figure:
     z = np.where(missing, np.nan, np.searchsorted(HEATMAP_THRESHOLDS, values, side="right"))
     colorscale = [(edge / count, color) for i, color in enumerate(HEATMAP_SUNSET) for edge in (i, i + 1)]
     colorbar = dict(title=dict(text=CCU, side="top"), orientation="h", len=1, thickness=14, xpad=0,
-                    x=.5, y=-.20, yanchor="top", tickfont=dict(size=11),
+                    x=.5, y=-.20, yanchor="top", tickfont=dict(size=13),
                     tickvals=list(range(count)), ticktext=HEATMAP_LABELS)
     common = dict(x=list(range(1, 61)), y=names, text=tips,
                   hovertemplate="%{text}<extra></extra>", xgap=1, ygap=2, hoverongaps=False,
@@ -173,7 +173,6 @@ def fingerprint(appid: int, history: pd.Series, threshold: int) -> go.Figure:
     colors = np.where(available, np.where(meets, MEETS, BELOW), MISSING)
     statuses = np.where(available, np.where(meets, f"At or above {threshold}% of peak", f"Below {threshold}% of peak"),
                         "Threshold status unavailable")
-    center = pct(100 * hits / observed) if observed else "—"
     fig = go.Figure(go.Barpolar(
         theta=np.arange(36) * 10 + 5, r=[.36] * 36, base=.60, width=[9] * 36,
         marker=dict(color=colors.tolist(), line=dict(width=.5, color="rgba(18,28,40,.5)"),
@@ -192,7 +191,7 @@ def fingerprint(appid: int, history: pd.Series, threshold: int) -> go.Figure:
         polar=dict(bgcolor="rgba(0,0,0,0)", radialaxis=dict(range=[0, 1], visible=False),
                    angularaxis=dict(rotation=90, direction="clockwise", visible=False)),
         annotations=[dict(x=.5, y=.5, xref="paper", yref="paper", showarrow=False, align="center",
-                          text=f"<b>{center}</b><br><span style='font-size:14px'>{hits} / {observed} months</span>",
+                          text=f"<b>{hits} / {observed}</b><br><span style='font-size:14px'>months</span>",
                           font=dict(size=25))],
     )
     return fig
@@ -463,7 +462,7 @@ def story_after_peak(histories, plot):
             persist_state="session",
         )
     st.caption("Each segment represents one month after the historical peak, read clockwise from the top. "
-               "The center shows the share of months meeting the selected threshold.")
+               "The center shows how many of those months met the selected threshold.")
     with st.container(key="page3_fingerprints"):
         has_missing = False
         with st.container(key="page3_grid"):
@@ -705,6 +704,8 @@ def sections(data, lib, config):
         lib.base_layout(fig, None if fluid else height)
         fig.update_layout(margin=margin or dict(l=52, r=16, t=30, b=56),
                           legend=dict(y=1.02, yanchor="bottom"))
+        fig.update_xaxes(tickfont_color=lib.TICK)
+        fig.update_yaxes(tickfont_color=lib.TICK)
         st.plotly_chart(fig, width="stretch", height="stretch" if fluid else "content",
                         key=f"mp_plot_{key}", config=config)
 
